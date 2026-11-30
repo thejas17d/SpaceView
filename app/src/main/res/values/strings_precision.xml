@@ -11,4 +11,6 @@
     <string name="rect_too_steep">Face the rectangle more squarely.</string>
     <string name="rect_no_plane">Aim the crosshair at the rectangle itself.</string>
     <string name="rect_outline">Detected rectangle</string>
+    <string name="rect_not_flat">This doesn\'t look like a flat rectangle. Aim at a flat one.</string>
+    <string name="rect_timed_out">No rectangle found. Aim at each corner in turn and hold still.</string>
 </resources>

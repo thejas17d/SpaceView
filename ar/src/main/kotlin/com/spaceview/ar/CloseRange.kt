@@ -118,10 +118,17 @@ object BlurGate {
 
 /**
  * Scale warm-up (research C12, §3 rank 8): visual-inertial scale needs translation, not time. Before the first commit of
- * a session (or after a tracking reset) the camera must have travelled [MIN_PATH_M] in total and turned [MIN_TURN_DEG].
- * One [add] per distinct tracked frame; [reset] on loss of tracking or a new session.
+ * an AR session the camera must have travelled [MIN_PATH_M] in total and turned [MIN_TURN_DEG].
+ * One [add] per distinct tracked frame. [reset] when a new AR session is attached (`MeasureSession.onSessionCreated`);
+ * a short loss of tracking does **not** reset it, because ARCore keeps the map (and its scale) through a recovery.
+ *
+ * Path (gate v16): only motion of at least [MIN_STEP_M] from the last counted pose is added, so the per-frame tracking
+ * jitter of a phone held still (≈ 1 mm a frame, which summed frame to frame reached 20 cm in a few seconds) adds
+ * nothing. Slow real motion still counts in full, in [MIN_STEP_M] chunks: the steps are measured from that last counted
+ * pose, not frame to frame. At most one chunk of real motion is left uncounted.
  */
 class ScaleWarmUp {
+    /** The last pose whose translation was counted (or skipped as a jump); jitter around it adds nothing. */
     private var last: Pose? = null
     private var first: Pose? = null
     private var path = 0.0
@@ -142,14 +149,18 @@ class ScaleWarmUp {
     fun add(pose: Pose) {
         if (!pose.translation.isFinite) return
         val l = last
-        if (l != null) {
+        if (l == null) {
+            last = pose
+        } else {
             val step = l.translation.distanceTo(pose.translation)
-            // A jump this large in one frame is a relocalisation, not motion: it does not count.
-            if (step < MAX_STEP_M) path += step
+            if (step >= MIN_STEP_M) {
+                // A jump this large since the last counted pose is a relocalisation, not motion: it does not count.
+                if (step < MAX_STEP_M) path += step
+                last = pose
+            }
         }
         if (first == null) first = pose
         maxTurn = maxOf(maxTurn, angleDeg(first!!, pose))
-        last = pose
     }
 
     fun reset() {
@@ -172,6 +183,12 @@ class ScaleWarmUp {
 
         /** Rotation change needed before the first commit (degrees). Tunable. */
         const val MIN_TURN_DEG = 10.0
+
+        /**
+         * Motion below this (m) from the last counted pose is tracking jitter, not travel (gate v16). Far above 1 mm
+         * jitter (≈ 7σ of a frame-to-frame difference), far below the 20 cm needed.
+         */
+        const val MIN_STEP_M = 0.01
 
         private const val MAX_STEP_M = 0.25
     }

@@ -171,6 +171,29 @@ class CornerAdjustTest {
         assertNull("a straight edge is not a corner (fallback)", snap.shiTomasi(20f, 45f))
     }
 
+    /**
+     * Gate v14: the finger drags at the photo's fit scale, not at the loupe's zoom. A 1920 × 1080 still shown upright
+     * (1080 wide) on a 1080 × 1500 canvas is drawn at 0.78 view px per photo px, so a 1-view-pixel finger error is
+     * 1.28 photo px; a small still drawn enlarged keeps the 1-photo-pixel floor. Snapped corners keep their σ.
+     */
+    @Test fun aHandPlacedCornerUsesTheFingerErrorAtTheRealScale() {
+        assertEquals(1.0 / 0.78125, CornerAdjust.fingerSigmaPx(0.78125), 1e-12)
+        assertEquals(1.0, CornerAdjust.fingerSigmaPx(2.25), 0.0)
+        assertEquals(1.0, CornerAdjust.fingerSigmaPx(0.0), 0.0)
+        assertEquals(1.0, CornerAdjust.fingerSigmaPx(Double.NaN), 0.0)
+        val sigma = placementSigma(floatArrayOf(0.6f, Float.NaN, Float.NaN, Float.NaN), androidx.compose.ui.unit.IntSize(1080, 1500), 1080, 1920)
+        assertEquals(0.6f, sigma[0], 0f)
+        for (k in 1..3) assertEquals(1.28f, sigma[k], 1e-6f)
+        // An unmeasured canvas gives the floor.
+        val unknown = placementSigma(FloatArray(4) { Float.NaN }, androidx.compose.ui.unit.IntSize.Zero, 1080, 1920)
+        for (k in 0..3) assertEquals(1f, unknown[k], 0f)
+        // And the coarser finger widens the ± against the old loupe-based 1 px.
+        val c = px()
+        val old = CornerAdjust.outline(auto, c, camera, DeviceTier.NO_DEPTH)!!.width.sigma
+        val real = CornerAdjust.outline(auto, c, camera, DeviceTier.NO_DEPTH, FloatArray(4) { 1.28f })!!.width.sigma
+        assertTrue("$real > $old", real > old)
+    }
+
     /** A snapped corner's σ replaces the finger's error in the ± (never below 0.5 px); hand-placed corners keep AimModel's. */
     @Test fun snappedCornerSigmaFeedsTheErrorBudget() {
         val c = px()

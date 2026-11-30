@@ -530,7 +530,7 @@ Phone: **Google Pixel 10a**, debug or release. Use a picture frame on a wall and
 ## 25. PLAN v3.1 W10 + W9 (Builder A): close range, smart hands-free rectangles (`docs/PLAN-v3.1-precision.md`)
 
 1. **Range guide:** Rectangle mode with hands-free at 0.20 m is never measured (no outline lock either). With an A4 menu, 0.20 m refuses, 0.30 m gives the "move back" hint, and 0.5 m gives no hint. In Rectangle mode, "Step back…" appears once the corners leave the screen.
-2. **Warm-up:** on a fresh Measure, the first point is refused until the phone has moved about 20 cm side to side. Record how long that takes.
+2. **Warm-up:** on a fresh Measure, the first point is refused until the phone has travelled about 20 cm in total (side to side counts) and turned about 10°. Holding the phone still never completes it, however long you wait (RC v16: tracking jitter no longer counts as travel). Record how long a normal sweep takes.
 3. **Blur:** sliding the phone at 0.3 m holds the stability ring. After a refocus (tap the object, then a far object), the frames are not averaged.
 4. **Padded menu on a table at 0.4–0.6 m:** a menu about 1 cm thick or more is measured on its own surface; a thinner one (5 mm) is measured on the table plane under it (a 1–2 % bias). Either way W is inside its ±.
 5. **Hands-free rectangle:**
@@ -553,6 +553,19 @@ Phone: **Google Pixel 10a**, debug or release. Use a picture frame on a wall and
       - the fixed-vs-auto focus A/B at 0.4 m and 0.6 m;
       - the coverage at 0.3–0.5 m, to decide whether to lower the tier floor.
 11. **Snap (W8 + W9):** in Adjust corners, a corner snaps sub-pixel onto a sharp corner and onto a rounded frame corner. Check that the 9 px jump cap still feels right.
+
+## 26. PLAN v3.1 RC: rectangle evidence, honest ± and the fallback hint (`docs/reviews/PLAN-v3.1-RC-review.md`)
+
+Run these on a depth phone and, if you have one, on a phone without depth. With a debug build, `adb logcat -s SpaceViewRect` adds `plane=AGREES|SHIFTED|NO_EVIDENCE|DISAGREES offset=…mm` to every detection line. Note it for each item.
+
+1. **Thick object on a table (hands-free rectangle, 0.4–0.8 m):** a hardback book (2–3 cm) and a padded menu (about 1 cm). The log shows `SHIFTED` with roughly the real thickness, and W and H are within ± of the tape. A sheet of A4 shows `AGREES` (or `NO_EVIDENCE` on plain white paper without depth).
+2. **TV on a wall bracket at 1.5–2 m, screen showing a picture:** `SHIFTED` by about the bracket's stand-off; the width is within ± of the tape (before this round it read about 5 % wide).
+3. **The same TV with the screen black:** it either locks with a clearly wider ± (and a Fair or Rough badge), or it reads `SHIFTED` from the bezel. It must never show a tight ± with a width 5 % too large.
+4. **Not flat:** aim at the top of a cardboard box, with its near edge and the table inside the outline, or at a picture frame with the wall showing through. The hint says "This doesn't look like a flat rectangle. Aim at a flat one." and nothing locks.
+5. **Steady lock:** for an object about 5 mm thick at 1 m (where the verdict is at the edge of its band), the outline still locks within a few seconds instead of restarting forever.
+6. **Fallback hint:** in Rectangle mode, hands-free, aim at a blank wall with no rectangle. After about 6 s the hint changes to "No rectangle found. Aim at each corner in turn and hold still." and the dwell drops corners again. Then aim at a rectangle: it can still lock. Check the Hindi wording too.
+7. **Adjust corners on a high-resolution still:** drag a corner by hand. The ± after Done is the same or slightly larger than before this round, never smaller.
+8. **Performance:** with hands-free rectangles on, Measure stays at 30 fps on a depth phone. The finder now reads the whole depth image at each detection, thinned to 160 × 120 samples on phones with larger depth images, and the per-detection time in the log stays within target (≤ 30 ms).
 
 ## Values to tune from results
 Aim error 2 px, motion gates, RANSAC limits, Good/Fair/Rough thresholds, device-tier ± floors (1 cm / 5 mm), calibration acceptance.

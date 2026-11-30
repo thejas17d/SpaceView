@@ -176,7 +176,10 @@ data class ScanUiState(
     val autoCorners: FloatArray? = null,
     /** The corners the user set ("Adjust corners"); null = Auto. */
     val adjustedCorners: FloatArray? = null,
-    /** Per adjusted corner: the sub-pixel snap's σ (px), NaN when placed by hand (AimModel's error applies). */
+    /**
+     * Per adjusted corner: its placement σ (photo px): the sub-pixel snap's σ, or the finger's σ at the editor's fit
+     * scale (gate v14). NaN (an older snapshot) falls back to AimModel's 1-pixel error.
+     */
     val cornerSnapSigma: FloatArray? = null,
     /** "Adjust corners" is possible: the capture photo and its camera are here. */
     val canAdjustCorners: Boolean = false,
@@ -523,7 +526,7 @@ class ScanViewModel(
      * The user's corners (sensor pixels: TL, TR, BR, BL as seen from the front). Width and height are re-measured from
      * geometry ([CornerAdjust]); the picture is straightened again with them. Refused (the editor stays open and says
      * so) when they cannot be measured. The automatic corners themselves mean "Auto". [snapSigmaPx]: per corner, the
-     * sub-pixel snap's σ (NaN = placed by hand).
+     * placement σ (the sub-pixel snap's, or the finger's at the editor's fit scale; NaN = AimModel's 1 px).
      */
     fun applyCorners(corners: FloatArray, snapSigmaPx: FloatArray? = null) {
         val s = _state.value

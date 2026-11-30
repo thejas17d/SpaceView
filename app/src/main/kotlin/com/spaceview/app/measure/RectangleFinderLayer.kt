@@ -66,6 +66,8 @@ internal fun RectFinderState.hintRes(): Int? = when (hint) {
     RectHint.HOLD_STEADY -> R.string.measure_hold_steady
     RectHint.TOO_STEEP -> R.string.rect_too_steep
     RectHint.HOLDING -> R.string.rect_holding
+    RectHint.NOT_FLAT -> R.string.rect_not_flat
+    RectHint.TIMED_OUT -> R.string.rect_timed_out
 }
 
 /** Shared by Measure and Scan: the finder's hint only while it is on and no point exists. */

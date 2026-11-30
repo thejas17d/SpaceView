@@ -2,7 +2,7 @@
 
 Living context file so any new session/LLM can continue. Updated after every step of work.
 
-_Last updated: 2026-11-25 — internal testing live (build 1, 0.9.0); store listing in progress (text + icon + feature graphic in store-assets/, AI-labelled; screenshots pending from user); PLAN v3.1 precision round started (docs/PLAN-v3.1-precision.md): research running, Builder B on W8, Builder A waits for research (W9/W10)._
+_Last updated: 2026-11-30 — closed testing (Alpha) live with 0.9.0 but **0 testers opted in** (the 12 × 14-day clock has not started); build 2 (0.9.1) built, not yet uploaded. PLAN v3.1 **RC round** done (`docs/reviews/PLAN-v3.1-RC-review.md`): evidence-checked rectangle lifts, honest ± in every branch, N2/v10/v14/v16; independent review + re-check findings all fixed; see the RC entry at the end of "Next steps"._
 
 ## What SpaceView is
 Android-first (Google Play) AR app: measure anything precisely; scan an object (e.g. photo frame in a café) → save to "AR Gallery" with exact dimensions → place it in your room at true size. Later: B2B for Indian retailers (Croma, Reliance Digital, furniture), iOS (ARKit/LiDAR).
@@ -535,6 +535,33 @@ Original brief: user's pasted spec (8→9 agents, orchestrator = Claude Opus 5.5
   - Built with SUPPORT_EMAIL and the PRIVACY_POLICY_URL (`…/privacy/index.html`).
   - Still test ads, and no licence key yet.
   - **For the user:** upload it to Closed testing as an update.
+- **2026-11-30: Play Console status (from the user's screen recording).**
+  - **Closed testing (Alpha):** 0.9.0 live in 1 country, **0 testers opted in**. Production needs 12 opted in, then 14 days.
+  - **Internal testing:** the "SpaceView team" list (4 people) is attached here only.
+  - **User told to:**
+    - attach a list of 15–20 Gmail testers to Closed testing and send them the opt-in link;
+    - upload `builds/SpaceView-0.9.1-vc2.aab` to Closed testing.
+  - **Earliest launch:** about 14 days after the 12th opt-in, plus 1–7 days of review.
+- **2026-11-30: PLAN v3.1 RC round DONE** (`docs/reviews/PLAN-v3.1-RC-review.md`).
+  - **V4 full fix:** `SupportPlane` is wired into `RectangleFinder`.
+    - Evidence: whole-frame raw depth (`FrameReaders.depthImage`, stride-capped at 160 × 120) and feature points on the quad (`engine/rect/QuadEvidence`).
+    - The evidence is pooled per lock by `SupportTracker`, re-selected against the current quad and aged out after 1.5 s.
+    - Lift: AGREES → the crosshair plane; SHIFTED → the plane shifted by the thickness; DISAGREES → no lift, hint `rect_not_flat`.
+    - `SupportPlane` was made noise-aware: spread limit 4 % of range, an se-aware band, hysteresis.
+    - σ in every branch: AGREES keeps the measured offset; NO_EVIDENCE gets a stand-off of 1 % on a table and 3 % on a wall.
+  - **v10:** corner σ = placement + 0.5 px corner definition + plane tilt (δ = 1°, or the angle the snap removed).
+  - **N2:** the `rect_timed_out` hint after the 6 s head start.
+  - **v14:** the finger σ at the editor's real fit scale.
+  - **v16:** the warm-up counts only 1 cm steps (jitter-proof); KDoc fixed.
+  - **Commits use `LockBasis`:** the lock-time camera, plane and σ.
+  - **Review:** 3 MAJOR + 3 MINOR, then re-check R1–R3, all fixed.
+  - **Tests (final, after R1–R3):** engine 282 / ar 183 / app 355 (1 Windows skip), 0 failures; koverVerify OK; lintDebug (ar, app) and lintRelease: 0 errors, only the 5 existing app warnings (none in touched files).
+  - **Device:** TESTING §26 (new) and the reworded §25 item 2.
+  - **Bench-tunable:** the constants listed in the review doc.
+  - **Still open:**
+    - v10 stays a condition on C13 (needs a VIO jitter term);
+    - v7 blur tuning (device);
+    - build 3 (versionCode 3) needs the licence key and AdMob IDs, after the user's §25/§26 run.
 - If resuming after a crash: run `git status` to see uncommitted M2/M5 work; build with lock; re-launch only the missing pieces.
 
 ## Log

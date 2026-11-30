@@ -193,6 +193,30 @@ internal object FrameReaders {
         }
     }
 
+    /**
+     * The **whole** raw depth image of this very frame (PLAN v3.1 RC: the rectangle finder's evidence that the object
+     * lies on its lift plane), or null when depth is off, not ready, or from an older frame. Raw depth is usually
+     * 160 × 120, but some devices give up to 640 × 480: those are sampled with a stride so at most about
+     * [DEPTH_IMAGE_MAX_SAMPLES] samples are copied on the main thread (RC review m1).
+     */
+    fun depthImage(frame: Frame): DepthPatch? {
+        return try {
+            frame.acquireRawDepthImage16Bits().use { depth ->
+                if (depth.timestamp != frame.timestamp) return null
+                val step = depthStride(depth.width, depth.height)
+                frame.acquireRawDepthConfidenceImage().use { conf ->
+                    copyRect(frame, depth, conf, 0, 0, depth.width - 1, depth.height - 1, step)
+                }
+            }
+        } catch (e: NotYetAvailableException) {
+            null
+        } catch (e: IllegalStateException) {
+            null // depth not enabled
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     private fun copyPatch(frame: Frame, depth: Image, conf: Image, x: Float, y: Float): DepthPatch? {
         val dw = depth.width
         val dh = depth.height
@@ -205,8 +229,25 @@ internal object FrameReaders {
         val y0 = (cyPix - half).coerceIn(0, dh - 1)
         val x1 = (cxPix + half).coerceIn(0, dw - 1)
         val y1 = (cyPix + half).coerceIn(0, dh - 1)
-        val w = x1 - x0 + 1
-        val h = y1 - y0 + 1
+        return copyRect(frame, depth, conf, x0, y0, x1, y1)
+    }
+
+    /** Sampling stride for a whole [width] × [height] depth image: ≤ [DEPTH_IMAGE_MAX_SAMPLES] samples (1 up to 160 × 120). */
+    internal fun depthStride(width: Int, height: Int): Int {
+        var step = 1
+        while (((width + step - 1) / step) * ((height + step - 1) / step) > DEPTH_IMAGE_MAX_SAMPLES) step++
+        return step
+    }
+
+    /**
+     * Copies depth-image pixels [x0]..[x1] × [y0]..[y1] (inclusive), every [step]-th in both directions, with the depth
+     * camera's intrinsics and pose.
+     */
+    private fun copyRect(frame: Frame, depth: Image, conf: Image, x0: Int, y0: Int, x1: Int, y1: Int, step: Int = 1): DepthPatch? {
+        val dw = depth.width
+        val dh = depth.height
+        val w = (x1 - x0) / step + 1
+        val h = (y1 - y0) / step + 1
         if (w < 2 || h < 2) return null
 
         val dPlane = depth.planes[0]
@@ -222,9 +263,10 @@ internal object FrameReaders {
         val order = java.nio.ByteOrder.nativeOrder()
         dBuf.order(order)
         for (r in 0 until h) for (c in 0 until w) {
-            val di = (y0 + r) * dRow + (x0 + c) * dPix
-            mm[r * w + c] = dBuf.getShort(di)
-            cf[r * w + c] = cBuf.get((y0 + r) * cRow + (x0 + c) * cPix)
+            val y = y0 + r * step
+            val x = x0 + c * step
+            mm[r * w + c] = dBuf.getShort(y * dRow + x * dPix)
+            cf[r * w + c] = cBuf.get(y * cRow + x * cPix)
         }
 
         val intr = frame.camera.textureIntrinsics
@@ -237,6 +279,7 @@ internal object FrameReaders {
             width = w, height = h, x0 = x0, y0 = y0, depthMm = mm, confidence = cf,
             fx = f[0] * sx, fy = f[1] * sy, cx = pp[0] * sx, cy = pp[1] * sy,
             sensorPose = frame.camera.pose.toEngine(),
+            step = step,
         )
     }
 
@@ -363,6 +406,9 @@ internal object FrameReaders {
 
     /** Depth window half-size, in pixels of a 160-px-wide depth image (≈ ±5° around the reticle). */
     private const val PATCH_HALF_AT_160 = 10f
+
+    /** Most samples [depthImage] copies (160 × 120: the common raw depth size, copied whole). */
+    const val DEPTH_IMAGE_MAX_SAMPLES = 160 * 120
 
 }
 

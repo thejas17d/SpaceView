@@ -22,16 +22,33 @@ import kotlin.math.sqrt
  */
 object CornerAdjust {
     /**
-     * Loupe magnification of the corner editor. With it a finger places a corner to about one photo pixel, so the
-     * corner error is `AimModel`'s freeze-frame placement error ([AimModel.ADJUST_IMAGE_PIXELS]).
+     * Loupe magnification of the corner editor. It only helps the user **see** the spot: the finger still drags the
+     * corner at the photo's fit scale, so it does not enter the placement error (gate v14; see [fingerSigmaPx]).
      */
     const val LOUPE_ZOOM = 3.0
 
-    /** 1σ placement error of a dragged corner, in pixels of the capture photo (`AimModel.adjust`). */
-    fun pixelSigma(camera: CaptureCamera): Double {
+    /**
+     * 1σ placement error (photo pixels) of a corner dragged by a finger on a photo drawn at [viewPxPerImagePx] view
+     * pixels per photo pixel (the editor's fit scale): `AimModel`'s freeze-frame error, i.e. one photo pixel, or one
+     * view pixel scaled to photo pixels when the photo is shown shrunk, whichever is larger. A non-positive or unknown
+     * scale gives the 1-photo-pixel floor.
+     */
+    fun fingerSigmaPx(viewPxPerImagePx: Double): Double =
+        if (viewPxPerImagePx > 0 && viewPxPerImagePx.isFinite()) {
+            max(AimModel.ADJUST_IMAGE_PIXELS, AimModel.ADJUST_VIEW_PIXELS / viewPxPerImagePx)
+        } else {
+            AimModel.ADJUST_IMAGE_PIXELS
+        }
+
+    /**
+     * 1σ placement error of a corner with no per-corner σ, in pixels of the capture photo (`AimModel.adjust`): the
+     * editor resolves every hand-placed corner to [fingerSigmaPx] at its real scale, so this is only the fallback for
+     * callers without one (the TalkBack size preview, a Review restored from an older build).
+     */
+    fun pixelSigma(camera: CaptureCamera, viewPxPerImagePx: Double = 1.0): Double {
         val f = sqrt(camera.intrinsics.fx * camera.intrinsics.fy)
-        val loc = AimModel.adjust(1.0, ImageIntrinsics(f, camera.widthPx, camera.heightPx), LOUPE_ZOOM)
-        return loc?.pixelErrorPx ?: AimModel.ADJUST_IMAGE_PIXELS
+        val loc = AimModel.adjust(1.0, ImageIntrinsics(f, camera.widthPx, camera.heightPx), viewPxPerImagePx)
+        return loc?.pixelErrorPx ?: fingerSigmaPx(viewPxPerImagePx)
     }
 
     /**
@@ -63,8 +80,8 @@ object CornerAdjust {
             FaceReprojection.planeResidual(auto.face.corners, plane),
         )
         val px = DoubleArray(8) { cornersPx[it].toDouble() }
-        // A corner snapped by the sub-pixel refiner uses the refiner's σ (never below its 0.5 px floor) instead of the
-        // finger's placement error; every other corner keeps AimModel's.
+        // Per corner: the sub-pixel refiner's σ for a snapped corner (never below its 0.5 px floor), or the finger's σ at
+        // the editor's real fit scale (gate v14) for a hand-placed one; NaN falls back to [pixelSigma].
         val perCorner = snapSigmaPx?.takeIf { it.size == 4 }?.let { s ->
             DoubleArray(4) { k -> s[k].toDouble().takeIf { it.isFinite() }?.coerceAtLeast(CornerSnap.MIN_SIGMA_PX) ?: Double.NaN }
         }

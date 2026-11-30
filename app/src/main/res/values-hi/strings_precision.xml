@@ -11,4 +11,6 @@
     <string name="rect_too_steep">आयत के ज़्यादा सामने से देखें।</string>
     <string name="rect_no_plane">निशाने को आयत पर ही रखें।</string>
     <string name="rect_outline">पहचाना गया आयत</string>
+    <string name="rect_not_flat">यह सपाट आयत नहीं लगता। किसी सपाट आयत पर निशाना रखें।</string>
+    <string name="rect_timed_out">कोई आयत नहीं मिला। एक-एक करके हर कोने पर निशाना रखें और फ़ोन स्थिर रखें।</string>
 </resources>

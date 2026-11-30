@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -63,7 +64,8 @@ import kotlin.math.roundToInt
  * pixels) to the view model, which re-measures width and height from geometry.
  *
  * @param onSnap snaps corner k of the sensor-pixel corners ([ScanViewModel.snapCorner]); null = no snap.
- * @param onDone the sensor-pixel corners and, per corner, the snap's σ (NaN = placed by hand).
+ * @param onDone the sensor-pixel corners and, per corner, the placement σ ([placementSigma]: the snap's σ, or the
+ *   finger's σ at the photo's fit scale).
  */
 @Composable
 internal fun CornerEditor(
@@ -85,6 +87,8 @@ internal fun CornerEditor(
     // Gate v15: TalkBack edits one selected corner with custom actions (select next, move by a small step).
     var a11yCorner by remember(editor) { mutableIntStateOf(0) }
     var touch by remember { mutableStateOf<Offset?>(null) }
+    // The photo canvas's size: its fit scale is the finger's drag scale (gate v14).
+    var canvasSize by remember { mutableStateOf(IntSize.Zero) }
     val image = editor.image
     Dialog(onDismissRequest = onCancel, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Surface(Modifier.fillMaxSize(), color = Color.Black) {
@@ -124,6 +128,7 @@ internal fun CornerEditor(
                     Modifier
                         .fillMaxWidth()
                         .weight(1f)
+                        .onSizeChanged { canvasSize = it }
                         .semantics {
                             contentDescription = description
                             stateDescription = status
@@ -235,7 +240,7 @@ internal fun CornerEditor(
                     ) { Text(stringResource(R.string.scan_corners_reset), color = Color.White) }
                     Spacer(Modifier.weight(1f))
                     Button(
-                        onClick = { onDone(editor.turns.cornersToSensor(corners), snapSigma.copyOf()) },
+                        onClick = { onDone(editor.turns.cornersToSensor(corners), placementSigma(snapSigma, canvasSize, image.width, image.height)) },
                         modifier = Modifier.heightIn(min = 48.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = colors.signal, contentColor = colors.onSignal),
                     ) { Text(stringResource(R.string.scan_done)) }
@@ -246,6 +251,21 @@ internal fun CornerEditor(
 }
 
 private const val NONE = -1
+
+/**
+ * Per corner, the placement σ handed to the view model (gate v14): a snapped corner keeps the refiner's σ; every other
+ * corner gets the finger's σ at the photo's real fit scale on a [canvas] of that size ([CornerAdjust.fingerSigmaPx]),
+ * not at the loupe's zoom. An unmeasured canvas gives the 1-photo-pixel floor.
+ */
+internal fun placementSigma(snapSigma: FloatArray, canvas: IntSize, imageW: Int, imageH: Int): FloatArray {
+    val s = if (canvas.width > 0 && canvas.height > 0 && imageW > 0 && imageH > 0) {
+        min(canvas.width.toDouble() / imageW, canvas.height.toDouble() / imageH)
+    } else {
+        Double.NaN
+    }
+    val finger = CornerAdjust.fingerSigmaPx(s).toFloat()
+    return FloatArray(4) { k -> snapSigma.getOrNull(k)?.takeIf { it.isFinite() } ?: finger }
+}
 
 /** TalkBack nudge step, in pixels of the upright photo. */
 private const val A11Y_STEP_PX = 2f

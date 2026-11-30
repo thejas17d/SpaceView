@@ -43,8 +43,11 @@ MILESTONES = [
     ("M3", "Scan → Gallery", "done"),
     ("M4", "Place in room + Pro base", "done"),
     ("M5", "Templates, Smart Measure, ads, Hindi", "done"),
-    ("D", "On-device 3D scan (spike on Pixel 10a)", "active"),
-    ("M6", "Perf, size, release", "next"),
+    ("D", "On-device 3D scan (parked on next/3d-engine, PLAN v3)", "done"),
+    ("v3", "2D v1: true-size cutouts, Height/Distance", "done"),
+    ("v3.1", "Precision: close range, smart rectangles, adjust corners", "done"),
+    ("RC", "Release candidate: evidence-checked rectangles, honest ±", "active"),
+    ("M6", "Perf, size, release (closed test → production)", "next"),
 ]
 
 

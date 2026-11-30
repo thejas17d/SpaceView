@@ -8,6 +8,8 @@ import com.spaceview.engine.Pose
  * runs on the measurement worker.
  *
  * @property x0 / [y0] top-left of the window in depth-image pixels.
+ * @property step sampling stride in depth-image pixels: sample (c, r) is depth pixel (x0 + c·step, y0 + r·step). 1 for a
+ *   dense patch; larger for a whole high-resolution depth image (RC review m1).
  * @property fx / [fy] / [cx] / [cy] pinhole intrinsics already scaled to the depth image resolution.
  * @property sensorPose the camera **sensor** pose (`Camera.getPose()`), which is the frame the
  *   depth image lives in (not the display-oriented pose).
@@ -24,10 +26,15 @@ class DepthPatch(
     val cx: Double,
     val cy: Double,
     val sensorPose: Pose,
+    val step: Int = 1,
 ) {
     init {
         require(depthMm.size >= width * height && confidence.size >= width * height)
+        require(step >= 1)
     }
+
+    /** Number of samples (an upper bound on [toWorldPoints]'s result). */
+    val size: Int get() = width * height
 
     /**
      * Back-projects confident pixels to world points (ARCore camera convention: +X right, +Y up,
@@ -55,8 +62,8 @@ class DepthPatch(
             if (conf < minConfidence) continue
             val d = (depthMm[i].toInt() and 0xFFFF) / 1000.0
             if (d < minDepthM || d > maxDepthM) continue
-            val u = (x0 + c) + 0.5
-            val v = (y0 + r) + 0.5
+            val u = (x0 + c * step) + 0.5
+            val v = (y0 + r * step) + 0.5
             val lx = d * (u - cx) / fx
             val ly = d * (cy - v) / fy
             val lz = -d

@@ -117,6 +117,62 @@ class CloseRangeTest {
         assertFalse(w.ready)
     }
 
+    @Test
+    fun trackingJitterIsNotTravelButSlowMotionIs() {
+        // Gate v16: a phone held still jitters ≈ 1 mm a frame; 10 s of it used to add up to well over 20 cm.
+        val w = ScaleWarmUp()
+        val r = java.util.Random(5)
+        repeat(300) { w.add(Pose(Vec3(0.001 * r.nextGaussian(), 0.001 * r.nextGaussian(), 0.001 * r.nextGaussian()), yaw(it * 0.05))) }
+        assertEquals(0.0, w.pathM, 0.0)
+        assertFalse(w.ready)
+        // Slow, real motion (1 mm a frame, 3 cm/s) counts in full although each frame is far under the 1 cm step.
+        var x = 0.0
+        repeat(300) { x += 0.001; w.add(Pose(Vec3(x, 0.0, 0.0), yaw(15.0))) }
+        // 0.30 m travelled; at most one chunk (≈ 1 cm) plus the jitter of the start pose is uncounted.
+        assertTrue("slow path ${w.pathM}", w.pathM >= 0.30 - 0.015)
+        assertTrue(w.ready)
+    }
+
+    @Test
+    fun theFallbackHintReplacesOnlySearching() {
+        // Gate re-check N2.
+        assertEquals(RectHint.TIMED_OUT, RectangleFinder.shownHint(RectHint.SEARCHING, timedOut = true))
+        assertEquals(RectHint.SEARCHING, RectangleFinder.shownHint(RectHint.SEARCHING, timedOut = false))
+        for (h in listOf(RectHint.HOLDING, RectHint.HOLD_STEADY, RectHint.TOO_STEEP, RectHint.NO_PLANE, RectHint.NOT_FLAT)) {
+            assertEquals(h, RectangleFinder.shownHint(h, timedOut = true))
+        }
+    }
+
+    @Test
+    fun aSnappedNormalCarriesTheTiltTheSnapRemoved() {
+        // RC review m3: a picture leaning 5° on its wire; its depth normal is snapped to the vertical wall's.
+        val floor = Math.toRadians(1.0)
+        val wall = Vec3(0.0, 0.0, 1.0)
+        val leaning = Vec3(0.0, sin(Math.toRadians(5.0)), cos(Math.toRadians(5.0)))
+        assertEquals(Math.toRadians(5.0), RectangleFinder.normalSigmaRad(HitKind.DEPTH_POINT, leaning, wall), 1e-9)
+        // Within a degree of the snapped normal, the 1° floor rules; an ARCore plane's own normal keeps the floor.
+        val nearly = Vec3(0.0, sin(Math.toRadians(0.3)), cos(Math.toRadians(0.3)))
+        assertEquals(floor, RectangleFinder.normalSigmaRad(HitKind.DEPTH_POINT, nearly, wall), 1e-12)
+        assertEquals(floor, RectangleFinder.normalSigmaRad(HitKind.PLANE, leaning, leaning), 1e-12)
+        // The normal's sign does not matter (a flipped raw normal is the same surface).
+        assertEquals(Math.toRadians(5.0), RectangleFinder.normalSigmaRad(HitKind.DEPTH_POINT, -leaning, wall), 1e-9)
+    }
+
+    @Test
+    fun largeDepthImagesAreSampledWithAStride() {
+        // RC review m1: 160 × 120 is copied whole; up to 640 × 480 is thinned to the same sample budget.
+        assertEquals(1, FrameReaders.depthStride(160, 120))
+        assertEquals(1, FrameReaders.depthStride(160, 90))
+        assertEquals(2, FrameReaders.depthStride(320, 240))
+        assertEquals(4, FrameReaders.depthStride(640, 480))
+        for ((w, h) in listOf(640 to 480, 320 to 180, 161 to 121, 1000 to 1000)) {
+            val s = FrameReaders.depthStride(w, h)
+            assertTrue(((w + s - 1) / s) * ((h + s - 1) / s) <= FrameReaders.DEPTH_IMAGE_MAX_SAMPLES)
+        }
+        // The finder's buffer holds every sample a whole depth image can give.
+        assertEquals(FrameReaders.DEPTH_IMAGE_MAX_SAMPLES, RectangleFinder.MAX_DEPTH_POINTS)
+    }
+
     private fun yaw(deg: Double): Quaternion {
         val h = Math.toRadians(deg) / 2
         return Quaternion(0.0, sin(h), 0.0, cos(h))
