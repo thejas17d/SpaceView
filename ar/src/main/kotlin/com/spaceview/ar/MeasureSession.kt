@@ -62,7 +62,10 @@ import kotlin.math.abs
  * @property diagnostics W6: surface-finding timings for the debug HUD line.
  * @property rangeAdvice W10: the range guide for the surface under the crosshair (too close / move back), or
  *   [RangeAdvice.STEP_BACK] when the points of a rectangle or box no longer fit in the view.
- * @property warmingUp W10: the scale warm-up sweep is not done yet; no point can be placed (coach "move side to side").
+ * @property warmingUp W10: the scale warm-up sweep is not done yet (coach "move side to side"). Hands-free and the
+ *   rectangle finder wait for it; a tap on "+" still places its point (2026-12-01), see [provisional].
+ * @property provisional points were placed before the warm-up sweep was done and it still isn't: the reading carries the
+ *   wider warm-up ± until the user moves the phone (coach "move to confirm the size").
  */
 data class MeasureState(
     val mode: MeasureMode = MeasureMode.DISTANCE,
@@ -87,6 +90,7 @@ data class MeasureState(
     val diagnostics: SurfaceDiagnostics? = null,
     val rangeAdvice: RangeAdvice = RangeAdvice.OK,
     val warmingUp: Boolean = false,
+    val provisional: Boolean = false,
 ) {
     val requiredPoints: Int get() = mode.requiredPoints
 }
@@ -118,9 +122,6 @@ enum class CommitFailure {
 
     /** W10: the surface is nearer than [RangeGuide.REFUSE_BELOW_M]. */
     TOO_CLOSE,
-
-    /** W10: the scale warm-up sweep ([ScaleWarmUp]) is not done yet. */
-    WARMING_UP,
 }
 
 /** One-off events (sounds, snackbars). */
@@ -230,6 +231,10 @@ class MeasureSession(
     internal var latestCentreHit: ArHit? = null
         private set
 
+    /** This frame's plane hit outside its polygon (the infinite plane), when no in-polygon plane was hit; else null. */
+    internal var latestExtendedPlaneHit: ArHit? = null
+        private set
+
     private val _state = MutableStateFlow(MeasureState(mode = initialMode))
     /** Throttled UI state. */
     val state: StateFlow<MeasureState> = _state.asStateFlow()
@@ -326,6 +331,15 @@ class MeasureSession(
 
     /** Latest commit candidate published by the worker. */
     @Volatile private var candidate: CommitCandidate? = null
+
+    /**
+     * The worker's latest live surface point under the crosshair (raw, before averaging), its range and wall time: where a
+     * tap on "+" lands when the averaged estimate under it is not ready yet ([TapRules]).
+     */
+    @Volatile private var liveSpot: LiveSpot? = null
+
+    /** Where "+" was tapped (main thread): the point is placed here or not at all, never where the crosshair went later. */
+    private var tapTarget: Vec3? = null
 
     init {
         scope.launch(worker) { runWorker() }
@@ -453,6 +467,7 @@ class MeasureSession(
     override fun onFrame(session: Session, frame: Frame) {
         if (closed || viewW <= 0 || viewH <= 0) {
             latestCentreHit = null
+            latestExtendedPlaneHit = null
             return
         }
         this.session = session
@@ -469,6 +484,7 @@ class MeasureSession(
         }
         lastFrameTs = frame.timestamp
         latestCentreHit = null
+        latestExtendedPlaneHit = null
         val camera = frame.camera
         val tracking = FrameReaders.tracking(camera.trackingState)
         lastTracking = tracking
@@ -508,6 +524,7 @@ class MeasureSession(
                 if (warmUp.ready) warmUpDone = true
             }
             latestCentreHit = hit
+            latestExtendedPlaneHit = extended
             if (hit?.kind == HitKind.PLANE) lastPlaneHit = hit
             val n = FrameReaders.pointCloud(frame, lastPointCloudTs, sample.cloud, cloudTs)
             if (n >= 0) {
@@ -562,6 +579,10 @@ class MeasureSession(
         sample.viewPxPerImagePx = viewPxPerImagePx
         sample.mode = mode
         sample.frozen = frozenCapture != null
+        sample.warmingUp = !warmUpDone
+        var early = false
+        for (i in endpoints.indices) if (endpoints[i].beforeWarmUp) early = true
+        sample.anyBeforeWarmUp = early
         sample.floorY = floor.floorY() ?: Double.NaN
         sample.optics = optics
         sample.extended = extended?.let { HitSample(it.position, it.normal, it.kind, it.distance) }
@@ -611,6 +632,11 @@ class MeasureSession(
         }
         commitRequestedAtMs = SystemClock.elapsedRealtime()
         commitAuto = false
+        // 2026-12-01 user feedback: the point goes where the crosshair is **now**. The averaged estimate under it if one
+        // is ready, else the raw surface point; with no surface yet, the first one that appears (see processCommitRequest).
+        val nowNs = SystemClock.elapsedRealtimeNanos()
+        tapTarget = candidate?.takeIf { nowNs - it.wallNs < STALE_NS }?.data?.point?.position
+            ?: liveSpot?.takeIf { nowNs - it.wallNs < STALE_NS }?.position
         _state.update { it.copy(pendingCommit = true) }
     }
 
@@ -631,8 +657,9 @@ class MeasureSession(
             )
             if (!allowed) return null
             val c = candidate ?: return null
-            // W10: never dropped too close, or before the scale warm-up of the session.
-            if (c.tooClose || (!warmUpDone && endpoints.isEmpty())) return null
+            // W10: never dropped too close, or before the scale warm-up of the session (any point: only a deliberate tap may be
+            // placed before it, and then provisionally; re-review minor 3).
+            if (c.tooClose || !warmUpDone) return null
             return c.data.takeIf { c.locked && SystemClock.elapsedRealtimeNanos() - c.wallNs < STALE_NS }
         }
 
@@ -720,8 +747,9 @@ class MeasureSession(
             DoubleArray(endpoints.size) { vp.project(endpoints[it].data.point.position)?.y?.toDouble() ?: Double.NaN },
             viewW, viewH,
         )
+        val provisional = warming && endpoints.isNotEmpty()
         val cur = _state.value
-        if (cur.warmingUp != warming || out != outOfView) {
+        if (cur.warmingUp != warming || cur.provisional != provisional || out != outOfView) {
             outOfView = out
             _state.update {
                 val advice = when {
@@ -729,7 +757,7 @@ class MeasureSession(
                     it.rangeAdvice == RangeAdvice.STEP_BACK -> RangeAdvice.OK
                     else -> it.rangeAdvice
                 }
-                it.copy(warmingUp = warming, rangeAdvice = advice)
+                it.copy(warmingUp = warming, provisional = provisional, rangeAdvice = advice)
             }
         }
     }
@@ -775,7 +803,12 @@ class MeasureSession(
             scanChoice = ScanComposer.chooseFace(shape, points, pose.translation, pose.forward) ?: return null
             scanChoiceGeneration = generation
         }
-        return ScanComposer.outline(shape, reading, points, scanChoice ?: return null)
+        val outline = ScanComposer.outline(shape, reading, points, scanChoice ?: return null) ?: return null
+        // A provisional reading's extra scale σ goes with the outline, so "Adjust corners" keeps it (re-review minor 6).
+        var early = false
+        for (i in endpoints.indices) if (endpoints[i].beforeWarmUp) early = true
+        val extra = TapRules.extraScaleSigma(!warmUpDone, early)
+        return if (extra > 0) outline.withExtraScaleSigma(extra) else outline
     }
 
     /**
@@ -838,7 +871,7 @@ class MeasureSession(
         pendingAdjust = p
         val adjusted = adjustedEndpoint(last.data, p, cap)
         val pts = endpoints.dropLast(1).map { it.data } + adjusted
-        val reading = runCatching { MeasurementComposer.compose(mode, pts, null, model) }.getOrNull()
+        val reading = runCatching { MeasurementComposer.compose(mode, pts, null, readingModel(!warmUpDone, endpoints.any { it.beforeWarmUp })) }.getOrNull()
         val screen = cap.projection.project(p) ?: ScreenPoint(x, y)
         return FrozenAdjustment(screen, p, reading)
     }
@@ -854,7 +887,7 @@ class MeasureSession(
             val anchor = runCatching { s.createAnchor(translationPose(p)) }.getOrNull()
             if (anchor != null) {
                 detach(last)
-                endpoints[endpoints.size - 1] = Endpoint(anchor, adjustedEndpoint(last.data, p, cap), last.auto)
+                endpoints[endpoints.size - 1] = Endpoint(anchor, adjustedEndpoint(last.data, p, cap), last.auto, last.beforeWarmUp)
                 bumpGeneration()
             }
         }
@@ -895,14 +928,25 @@ class MeasureSession(
         val requested = commitRequestedAtMs
         if (requested < 0 || closed || !live) return
         val now = SystemClock.elapsedRealtime()
+        val nowNs = SystemClock.elapsedRealtimeNanos()
         val c = candidate
-        val fresh = c != null && SystemClock.elapsedRealtimeNanos() - c.wallNs < STALE_NS
-        if (tracking == CameraTracking.TRACKING && fresh && c.locked) {
+        val fresh = c != null && nowNs - c.wallNs < STALE_NS
+        // Tapped with no surface under the crosshair: the first surface point that appears **right after** the tap is the
+        // tapped spot; later than [TapRules.ADOPT_MS] the phone may have panned anywhere, so nothing is placed (re-review
+        // minor 5) and the tap ends with "can't find a surface here".
+        if (tapTarget == null && now - requested <= TapRules.ADOPT_MS) tapTarget = liveSpot?.takeIf { nowNs - it.wallNs < STALE_NS }?.position
+        // Only a steady estimate **at the tapped spot** is placed (2026-12-01: never where the crosshair drifted to).
+        val target = tapTarget
+        // No surface at the tap nor within the adoption window: it can no longer succeed, so say so now (re-check nit).
+        if (target == null && now - requested > TapRules.ADOPT_MS && tracking == CameraTracking.TRACKING) {
+            finishCommit(CommitFailure.NO_SURFACE)
+            return
+        }
+        val onSpot = c != null && target != null && TapRules.onSpot(target, c.data.point.position, c.data.rangeM)
+        if (tracking == CameraTracking.TRACKING && fresh && c.locked && onSpot) {
             val data = c.data
-            if (!warmUpDone && endpoints.isEmpty()) {
-                finishCommit(CommitFailure.WARMING_UP)
-                return
-            }
+            // A tap before the scale warm-up sweep is placed (2026-12-01: "+" must always work); the reading stays
+            // provisional, with the wider warm-up ± (TapRules.WARMUP_SCALE_SIGMA_REL), until the sweep is done.
             if (c.tooClose) {
                 finishCommit(CommitFailure.TOO_CLOSE)
                 return
@@ -918,9 +962,10 @@ class MeasureSession(
                 return
             }
             val anchor = createAnchor(session, data) ?: run { finishCommit(CommitFailure.NOT_TRACKING); return }
-            endpoints += Endpoint(anchor, data, commitAuto)
+            endpoints += Endpoint(anchor, data, commitAuto, beforeWarmUp = !warmUpDone)
             bumpGeneration()
             commitRequestedAtMs = -1L
+            tapTarget = null
             val complete = endpoints.size >= mode.requiredPoints
             tapGuard.onCommitted(SystemClock.elapsedRealtime(), data.point.position, auto = commitAuto, complete = complete)
             _state.update { it.copy(pendingCommit = false, pointCount = endpoints.size, isComplete = complete) }
@@ -931,7 +976,7 @@ class MeasureSession(
             finishCommit(
                 when {
                     tracking != CameraTracking.TRACKING -> CommitFailure.NOT_TRACKING
-                    c == null || !fresh -> CommitFailure.NO_SURFACE
+                    c == null || !fresh || target == null -> CommitFailure.NO_SURFACE
                     else -> CommitFailure.NOT_STEADY
                 },
             )
@@ -940,6 +985,7 @@ class MeasureSession(
 
     private fun finishCommit(failure: CommitFailure) {
         commitRequestedAtMs = -1L
+        tapTarget = null
         _state.update { it.copy(pendingCommit = false) }
         _events.tryEmit(MeasureEvent.CommitRejected(failure))
     }
@@ -1224,6 +1270,12 @@ class MeasureSession(
                 } else {
                     null
                 }
+                // Where a tap on "+" lands while the estimate is still forming (never from a frozen still).
+                liveSpot = if (chosen != null && !s.frozen && gateResult.sampleQuality != TrackingQuality.NOT_TRACKING) {
+                    LiveSpot(chosen.position, range, SystemClock.elapsedRealtimeNanos())
+                } else {
+                    null
+                }
 
                 val now = SystemClock.elapsedRealtime()
                 val discreteChange = s.generation != lastGeneration || gateResult.status != lastStatus
@@ -1235,7 +1287,7 @@ class MeasureSession(
 
                 val complete = s.endpoints.size >= s.mode.requiredPoints
                 val reading = runCatching {
-                    MeasurementComposer.compose(s.mode, s.endpoints, if (complete) null else liveData, model)
+                    MeasurementComposer.compose(s.mode, s.endpoints, if (complete) null else liveData, readingModel(s.warmingUp, s.anyBeforeWarmUp))
                 }.getOrNull()
                 val tip = if (complete && reading != null) MeasurementComposer.tipFor(reading, s.endpoints, lowLightSeen) else null
                 val stability = if (chosen == null) 0f else ((active.progress * 10).toInt() / 10f)
@@ -1303,7 +1355,8 @@ class MeasureSession(
     // ---- types ------------------------------------------------------------------------------------
 
     /** A committed point. [anchor] is null once a pause detached it (the data is then frozen). */
-    private class Endpoint(var anchor: Anchor?, var data: EndpointData, val auto: Boolean = false)
+    /** [beforeWarmUp]: tapped before the scale warm-up sweep was done (its reading keeps a residual scale σ). */
+    private class Endpoint(var anchor: Anchor?, var data: EndpointData, val auto: Boolean = false, val beforeWarmUp: Boolean = false)
 
     private class FrozenCaptureState(
         val projection: ViewProjection,
@@ -1311,6 +1364,19 @@ class MeasureSession(
         val stillIntrinsics: ImageIntrinsics?,
         val viewPxPerImagePx: Double,
     )
+
+    /** The raw surface point under the crosshair of the latest worker frame, its range (m) and wall time. */
+    private class LiveSpot(val position: Vec3, val rangeM: Double, val wallNs: Long)
+
+    /**
+     * The error model for a reading ([TapRules.extraScaleSigma]): [model], plus the warm-up scale σ while the sweep is not
+     * done ([warming]), and a residual one once it is done for a reading with a point tapped before it ([anyBeforeWarmUp]):
+     * the anchors refine such a point, but how much of the early scale error that removes is a device-test question.
+     */
+    private fun readingModel(warming: Boolean, anyBeforeWarmUp: Boolean = false): UncertaintyModel {
+        val extra = TapRules.extraScaleSigma(warming, anyBeforeWarmUp)
+        return if (extra > 0) model.withExtraScaleSigma(extra) else model
+    }
 
     private class CommitCandidate(
         val data: EndpointData,
@@ -1345,6 +1411,10 @@ class MeasureSession(
         var viewPxPerImagePx = Double.POSITIVE_INFINITY
         var mode = MeasureMode.DISTANCE
         var frozen = false
+        /** The scale warm-up sweep is not done yet: readings carry the warm-up scale σ (provisional). */
+        var warmingUp = false
+        /** A committed point was tapped before the warm-up sweep was done (residual scale σ). */
+        var anyBeforeWarmUp = false
         /** The floor height (world y) under the camera, NaN when unknown (W5 far base). */
         var floorY = Double.NaN
         /** W10: this frame's optics (exposure, focal, lens state), null when unknown. */

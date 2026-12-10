@@ -89,7 +89,7 @@ class PlacementController(
         live = true
         val camera = frame.camera
         val tracking = camera.trackingState == TrackingState.TRACKING
-        val hit = hits.latestCentreHit
+        val hit = placementHit(hits.latestCentreHit, hits.latestExtendedPlaneHit, core.floorY())
         lastHit = hit
         val a = anchor
         val anchorPose = if (a != null && a.trackingState == TrackingState.TRACKING) anchorPoseOf(a) else null
@@ -101,6 +101,7 @@ class PlacementController(
             hitNormal = hit?.normal,
             anchorPose = anchorPose,
             hitOnPlane = hit?.kind == HitKind.PLANE,
+            hitKind = hit?.kind,
         )
         if (!changed) return
         onModelPose?.invoke(core.modelPose)
@@ -250,4 +251,36 @@ class PlacementController(
         floatArrayOf(translation.x.toFloat(), translation.y.toFloat(), translation.z.toFloat()),
         floatArrayOf(rotation.x.toFloat(), rotation.y.toFloat(), rotation.z.toFloat(), rotation.w.toFloat()),
     )
+
+    companion object {
+        /**
+         * The surface Place uses (2026-12-01 Place audit M1/M2): an in-polygon plane hit as is; otherwise the plane
+         * extended past its polygon (ARKit's "existing plane, infinite") only when a depth / feature point hit there
+         * agrees with it (`SupportPlane.agreeTolerance`), exactly as Measure's `SurfaceChooser`: the plane then gives a far
+         * better height and angle than the point. With nothing under the crosshair the infinite plane alone is never
+         * used (re-review M2: past a table edge, a wall's end or through a plain wall there is no surface at all). A point
+         * clearly in front of the plane (an object) stays the point.
+         *
+         * One exception (re-check advisory): when the extended plane **is the floor** (horizontal, within
+         * [PlacementMath.FLOOR_SNAP_M] of [floorY]) and the point lies **beyond** it along the ray, the point is a
+         * reflection in a polished floor, not something seen through it: the floor plane is used, so an item never
+         * previews sunk into the floor. (Past a table edge the extended plane is the table, not the floor, so the floor
+         * point behind it is kept.)
+         */
+        internal fun placementHit(best: ArHit?, extended: ArHit?, floorY: Double? = null): ArHit? {
+            if (best == null || best.kind == HitKind.PLANE || extended == null) return best
+            val n = extended.normal
+            if (floorY != null && n != null && PlacementMath.isHorizontal(n) &&
+                kotlin.math.abs(extended.position.y - floorY) <= PlacementMath.FLOOR_SNAP_M &&
+                best.distance > extended.distance
+            ) {
+                return extended
+            }
+            return if (kotlin.math.abs(extended.distance - best.distance) <= com.spaceview.engine.SupportPlane.agreeTolerance(best.distance)) {
+                extended
+            } else {
+                best
+            }
+        }
+    }
 }

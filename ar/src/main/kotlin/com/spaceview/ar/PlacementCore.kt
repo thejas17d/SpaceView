@@ -42,6 +42,12 @@ data class PlacementStatus(
     val centreHeightM: Double? = null,
     val cameraTracking: Boolean = false,
     val pauses: Int = 0,
+    /** FLOOR: the crosshair is on a horizontal surface that is not the floor (a table, a box): nothing is previewed. */
+    val notFloor: Boolean = false,
+    /** WALL: only a feature point is under the crosshair, whose angle can't be trusted: aim at the wall or use the line. */
+    val wallUnsure: Boolean = false,
+    /** A wall item's lowest edge is below the floor (it would sink into it). */
+    val belowFloor: Boolean = false,
 )
 
 /**
@@ -49,7 +55,7 @@ data class PlacementStatus(
  *
  * @property onPlane the hit lies on a tracked ARCore plane (the floor estimate trusts these more than single points).
  */
-class SurfaceHit(val position: Vec3, val normal: Vec3, val onPlane: Boolean = true)
+class SurfaceHit(val position: Vec3, val normal: Vec3, val onPlane: Boolean = true, val kind: HitKind? = null)
 
 /** What the controller must anchor for a drop: the **surface** pose (touching point, surface frame). */
 class DropRequest(val surfacePose: Pose)
@@ -82,6 +88,9 @@ class PlacementCore(val item: PlacedItem, initialTarget: SurfaceTarget) {
     private val floor = FloorEstimator()
     private var lastHitPos: Vec3? = null
     private var lastHitNormal: Vec3? = null
+    private var lastHitKind: HitKind? = null
+    private var notFloor = false
+    private var wallUnsure = false
     private var pauses = 0
 
     private var wallSearchSinceNs = Long.MIN_VALUE
@@ -110,7 +119,13 @@ class PlacementCore(val item: PlacedItem, initialTarget: SurfaceTarget) {
             centreHeightM = centreHeight(),
             cameraTracking = cameraTracking,
             pauses = pauses,
+            notFloor = notFloor && currentState is PlacementState.Searching,
+            wallUnsure = wallUnsure && currentState is PlacementState.Searching,
+            belowFloor = belowFloor(),
         )
+
+    /** The robust floor height (world y), or null while unknown. */
+    fun floorY(): Double? = floor.floorY()
 
     /** The current state (no allocation; [status] builds a full snapshot). */
     val state: PlacementState get() = currentState
@@ -124,11 +139,12 @@ class PlacementCore(val item: PlacedItem, initialTarget: SurfaceTarget) {
      * when it is tracked (null otherwise). Returns false (and changes nothing) for a repeated timestamp.
      */
     fun onFrame(timestampNs: Long, tracking: Boolean, camera: Pose, hit: SurfaceHit?, anchorPose: Pose?): Boolean =
-        onFrame(timestampNs, tracking, camera, hit?.position, hit?.normal, anchorPose, hit?.onPlane ?: false)
+        onFrame(timestampNs, tracking, camera, hit?.position, hit?.normal, anchorPose, hit?.onPlane ?: false, hit?.kind)
 
     /**
      * [onFrame] without a [SurfaceHit] wrapper (the per-frame path: no allocation for the hit, R3). [hitOnPlane]: the
-     * hit lies on a tracked ARCore plane. Pass the same [anchorPose] instance while the anchor has not moved (N5).
+     * hit lies on a tracked ARCore plane; [hitKind] its source (null: [HitKind.PLANE] when [hitOnPlane], else a feature
+     * point). Pass the same [anchorPose] instance while the anchor has not moved (N5).
      */
     fun onFrame(
         timestampNs: Long,
@@ -138,6 +154,7 @@ class PlacementCore(val item: PlacedItem, initialTarget: SurfaceTarget) {
         hitNormal: Vec3?,
         anchorPose: Pose?,
         hitOnPlane: Boolean = false,
+        hitKind: HitKind? = null,
     ): Boolean {
         if (timestampNs == lastTimestamp) return false
         lastTimestamp = timestampNs
@@ -146,6 +163,7 @@ class PlacementCore(val item: PlacedItem, initialTarget: SurfaceTarget) {
         val usable = tracking && hitPos != null && hitNormal != null
         lastHitPos = if (usable) hitPos else null
         lastHitNormal = if (usable) hitNormal else null
+        lastHitKind = if (usable) hitKind ?: (if (hitOnPlane) HitKind.PLANE else HitKind.FEATURE_POINT) else null
         if (usable && PlacementMath.isHorizontal(hitNormal!!)) floor.add(hitPos!!.x, hitPos.y, hitPos.z, hitOnPlane, timestampNs)
         when (val s = currentState) {
             is PlacementState.Placed -> {
@@ -197,13 +215,30 @@ class PlacementCore(val item: PlacedItem, initialTarget: SurfaceTarget) {
             if (p.distanceTo(camera.translation) > MAX_FALLBACK_RANGE_M) return null
             return PlacementMath.wallSurfacePose(p, plane.normal, camera.translation)
         }
+        notFloor = false
+        wallUnsure = false
         val p = lastHitPos ?: return null
         val n = lastHitNormal ?: return null
         if (!PlacementMath.accepts(target, n)) return null
-        return if (target.isWall) {
-            PlacementMath.wallSurfacePose(p, n, camera.translation)
-        } else {
-            PlacementMath.horizontalSurfacePose(p, camera.translation)
+        return when {
+            target.isWall -> {
+                // Audit M2: the wall's angle only from a real wall plane, never from one feature point's normal.
+                if (!PlacementMath.trustsWallNormal(lastHitKind)) {
+                    wallUnsure = true
+                    return null
+                }
+                PlacementMath.wallSurfacePose(p, n, camera.translation)
+            }
+            target == SurfaceTarget.FLOOR -> {
+                // Audit M1: stand on the robust floor height; a hit that is not the floor places nothing.
+                val y = PlacementMath.floorStandY(p.y, floor.floorY())
+                if (y == null) {
+                    notFloor = true
+                    return null
+                }
+                PlacementMath.horizontalSurfacePose(Vec3(p.x, y, p.z), camera.translation)
+            }
+            else -> PlacementMath.horizontalSurfacePose(p, camera.translation)
         }
     }
 
@@ -264,9 +299,26 @@ class PlacementCore(val item: PlacedItem, initialTarget: SurfaceTarget) {
     fun setCentreHeight(heightM: Double): Boolean {
         val current = centreHeight() ?: return false
         if (currentState !is PlacementState.Placed || !placedSurface.isWall || !heightM.isFinite()) return false
-        moveWorld(Vec3(0.0, heightM - current, 0.0))
+        // Audit minor: never below the floor; the centre may go no lower than where the lowest edge touches it.
+        val bottom = bottomNow() ?: 0.0
+        val target = maxOf(heightM, current - bottom)
+        moveWorld(Vec3(0.0, target - current, 0.0))
         return true
     }
+
+    /** The lowest edge of a wall item above the floor (m), when both are known. */
+    private fun bottomNow(): Double? {
+        val y0 = floor.floorY() ?: return null
+        val pose = when (val s = currentState) {
+            is PlacementState.Placed -> s.pose.takeIf { placedSurface.isWall }
+            is PlacementState.Preview -> s.pose.takeIf { s.surface.isWall }
+            else -> null
+        } ?: return null
+        return PlacementMath.bottomAboveFloor(item, pose, y0)
+    }
+
+    /** A wall item would sink into the floor (more than 1 cm below it). */
+    private fun belowFloor(): Boolean = (bottomNow() ?: 0.0) < -BELOW_FLOOR_TOLERANCE_M
 
     private fun moveWorld(delta: Vec3) {
         val a = anchorPose ?: return
@@ -419,5 +471,8 @@ class PlacementCore(val item: PlacedItem, initialTarget: SurfaceTarget) {
         const val MAX_FALLBACK_RANGE_M = 6.0
 
         private const val MIN_FALLBACK_COS = 0.15
+
+        /** A wall item counts as below the floor beyond this (m): the floor estimate's own noise. */
+        const val BELOW_FLOOR_TOLERANCE_M = 0.01
     }
 }

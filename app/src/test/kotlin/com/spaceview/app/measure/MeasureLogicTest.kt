@@ -34,9 +34,10 @@ class MeasureLogicTest {
 
     @Test
     fun formattingNeverShowsMorePrecisionThanTolerance() {
-        // ±95 ≈ 1.96 × 0.006 = 1.2 cm → whole centimetres.
+        // ±95 ≈ 1.96 × 0.006 = 1.18 cm → "± 1.2"; the value goes to the ±'s own decimal place (61.2), and the shown ±
+        // grows by that rounding shift so the interval still contains the computed one (Units containment rule).
         val f = MeasureFormatter.length(Measurement(0.61234, 0.006), MeasureContext.OBJECT, UnitPreference.AUTO)
-        assertEquals("61 cm ± 1.2", f.primary.text)
+        assertEquals("61.2 cm ± 1.3", f.primary.text)
     }
 
     @Test

@@ -114,10 +114,18 @@ class ScanDraftBuilderTest {
 
     @Test
     fun editingThePresetDepthKeepsTheMeasuredBadge() {
-        val v = ScanDraftBuilder.values(ObjectKind.FRAME, flat(Quality.GOOD), mapOf(ScanDim.DEPTH to 0.05))
+        // W and H both GOOD (±5 mm, ±3 mm), as AR rated them.
+        val good = ScanOutline(
+            ScanShape.FLAT, width = m(0.6, 0.005), height = m(0.4, 0.003), depth = null,
+            diagonal = m(sqrt(0.52), 0.006), quality = Quality.GOOD, calibrated = false, geometryConsistent = true, face = face, choice = choice,
+        )
+        val v = ScanDraftBuilder.values(ObjectKind.FRAME, good, mapOf(ScanDim.DEPTH to 0.05))
         assertEquals(Quality.GOOD, v.quality)
         assertTrue(v.depth.isEstimate)
         assertEquals(0.05, v.depth.meters, 1e-12)
+        // 2026-12-01 audit item 3: an edit can lower but never raise the badge. AR's GOOD over sides that alone are only
+        // FAIR (±1.2 cm on 60 cm) gives FAIR once anything is typed, as the gallery's edit rule does.
+        assertEquals(Quality.FAIR, ScanDraftBuilder.values(ObjectKind.FRAME, flat(Quality.GOOD), mapOf(ScanDim.DEPTH to 0.05)).quality)
     }
 
     @Test

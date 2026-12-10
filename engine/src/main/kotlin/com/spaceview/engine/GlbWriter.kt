@@ -175,9 +175,13 @@ object GlbWriter {
     }
 
     /**
-     * The v1 scan model: one flat, true-size, double-sided, unlit, textured quad. It is [widthM] × [heightM] in the
-     * XY plane (z = 0), facing +Z, centred on the origin ([BoxOrigin.CENTER]), so placement can stand it on a floor
-     * (its bottom edge at −H/2) or hang it on a wall (flat against it). UV (0,0) is the picture's top-left corner.
+     * The v1 scan model: one flat, true-size, unlit, textured quad. It is [widthM] × [heightM] in the XY plane
+     * (z = 0), facing +Z, centred on the origin ([BoxOrigin.CENTER]), so placement can stand it on a floor (its bottom
+     * edge at −H/2) or hang it on a wall (flat against it). UV (0,0) is the picture's top-left corner.
+     *
+     * Two single-sided primitives (2026-12-01 Place audit minor): the **front** shows the picture; the **back** (facing
+     * −Z) shows the same alpha shape darkened to [BACK_SHADE], so walking round a standing item shows a dark silhouette
+     * instead of a mirror-image of the photo (a double-sided material showed the picture flipped from behind).
      * Extras: `widthM`, `heightM`, `depthM` = 0 (the quad's own bounding box; the item's measured depth is kept by the
      * gallery row, never rendered), `origin` CENTER, `glbVersion`, `modelKind` [modelKind].
      *
@@ -206,12 +210,15 @@ object GlbWriter {
         val pos = doubleArrayOf(-hw, hh, 0.0, hw, hh, 0.0, hw, -hh, 0.0, -hw, -hh, 0.0)
         val uv = floatArrayOf(0f, 0f, 1f, 0f, 1f, 1f, 0f, 1f)
         val idx = intArrayOf(0, 3, 2, 0, 2, 1)
+        val idxBack = intArrayOf(0, 2, 3, 0, 1, 2) // the same triangles wound the other way: they face −Z
 
         val bin = Bin()
         val posView = bin.view(ARRAY_BUFFER) { for (v in pos) f32(v.toFloat()) }
         val nrmView = bin.view(ARRAY_BUFFER) { repeat(4) { f32(0f); f32(0f); f32(1f) } }
         val uvView = bin.view(ARRAY_BUFFER) { for (v in uv) f32(v) }
         val idxView = bin.view(ELEMENT_ARRAY_BUFFER) { for (i in idx) u16(i) }
+        val nrmBackView = bin.view(ARRAY_BUFFER) { repeat(4) { f32(0f); f32(0f); f32(-1f) } }
+        val idxBackView = bin.view(ELEMENT_ARRAY_BUFFER) { for (i in idxBack) u16(i) }
         val imgView = if (image != null) bin.view(null) { bytes(image) } else -1
 
         val j = StringBuilder(1536)
@@ -222,16 +229,23 @@ object GlbWriter {
         writeExtras(j, widthM, heightM, 0.0, BoxOrigin.CENTER, modelKind, emptyMap())
         j.append("}],")
         j.append("\"meshes\":[{\"name\":").append(jsonString(name)).append(",\"primitives\":[")
-        j.append("{\"attributes\":{\"POSITION\":0,\"NORMAL\":1,\"TEXCOORD_0\":2},\"indices\":3,\"material\":0,\"mode\":4}]}],")
-        j.append("\"materials\":[{\"name\":\"cutout\",\"doubleSided\":true,")
-        if (alpha == CutoutAlpha.BLEND) j.append("\"alphaMode\":\"BLEND\",")
-        j.append("\"pbrMetallicRoughness\":{")
-        if (image != null) {
-            j.append("\"baseColorTexture\":{\"index\":0},")
-        } else {
-            j.append("\"baseColorFactor\":").append(linearRgba(colorSrgb)).append(',')
+        j.append("{\"attributes\":{\"POSITION\":0,\"NORMAL\":1,\"TEXCOORD_0\":2},\"indices\":3,\"material\":0,\"mode\":4},")
+        j.append("{\"attributes\":{\"POSITION\":0,\"NORMAL\":4,\"TEXCOORD_0\":2},\"indices\":5,\"material\":1,\"mode\":4}]}],")
+        j.append("\"materials\":[")
+        for ((k, shade) in doubleArrayOf(1.0, BACK_SHADE).withIndex()) {
+            if (k > 0) j.append(',')
+            j.append("{\"name\":\"").append(if (k == 0) "cutout" else "cutout-back").append("\",\"doubleSided\":false,")
+            if (alpha == CutoutAlpha.BLEND) j.append("\"alphaMode\":\"BLEND\",")
+            j.append("\"pbrMetallicRoughness\":{")
+            if (image != null) {
+                j.append("\"baseColorTexture\":{\"index\":0},")
+                if (k > 0) j.append("\"baseColorFactor\":[$shade,$shade,$shade,1.0],")
+            } else {
+                j.append("\"baseColorFactor\":").append(linearRgba(colorSrgb, shade)).append(',')
+            }
+            j.append("\"metallicFactor\":0.0,\"roughnessFactor\":1.0},\"extensions\":{\"").append(UNLIT).append("\":{}}}")
         }
-        j.append("\"metallicFactor\":0.0,\"roughnessFactor\":1.0},\"extensions\":{\"").append(UNLIT).append("\":{}}}],")
+        j.append("],")
         if (image != null) {
             j.append("\"samplers\":[{\"magFilter\":9729,\"minFilter\":9987,\"wrapS\":33071,\"wrapT\":33071}],")
             j.append("\"images\":[{\"bufferView\":").append(imgView).append(",\"mimeType\":\"").append(mime).append("\"}],")
@@ -242,10 +256,15 @@ object GlbWriter {
         j.append(vec3Accessor(posView, 4, pos)).append(',')
         j.append("{\"bufferView\":$nrmView,\"componentType\":$FLOAT,\"count\":4,\"type\":\"VEC3\"},")
         j.append("{\"bufferView\":$uvView,\"componentType\":$FLOAT,\"count\":4,\"type\":\"VEC2\"},")
-        j.append("{\"bufferView\":$idxView,\"componentType\":$UNSIGNED_SHORT,\"count\":6,\"type\":\"SCALAR\",\"min\":[0],\"max\":[3]}")
+        j.append("{\"bufferView\":$idxView,\"componentType\":$UNSIGNED_SHORT,\"count\":6,\"type\":\"SCALAR\",\"min\":[0],\"max\":[3]},")
+        j.append("{\"bufferView\":$nrmBackView,\"componentType\":$FLOAT,\"count\":4,\"type\":\"VEC3\"},")
+        j.append("{\"bufferView\":$idxBackView,\"componentType\":$UNSIGNED_SHORT,\"count\":6,\"type\":\"SCALAR\",\"min\":[0],\"max\":[3]}")
         j.append("]}")
         return container(j, bin)
     }
+
+    /** The cutout's back: the picture's colour multiplied by this (a dark silhouette, never a readable mirror image). */
+    const val BACK_SHADE = 0.15
 
     /** `image/jpeg` or `image/png` from the magic bytes, else null. */
     internal fun imageMime(b: ByteArray): String? = when {
@@ -329,10 +348,10 @@ object GlbWriter {
     private fun floats(a: FloatArray) = a.joinToString(",", "[", "]") { (it + 0f).toString() }
 
     /** sRGB 0xRRGGBB → linear RGBA JSON array (glTF baseColorFactor is linear). */
-    private fun linearRgba(srgb: Int): String {
+    private fun linearRgba(srgb: Int, shade: Double = 1.0): String {
         fun lin(c: Int): Double {
             val s = c / 255.0
-            return if (s <= 0.04045) s / 12.92 else ((s + 0.055) / 1.055).pow(2.4)
+            return shade * (if (s <= 0.04045) s / 12.92 else ((s + 0.055) / 1.055).pow(2.4))
         }
         val r = lin((srgb shr 16) and 0xFF); val g = lin((srgb shr 8) and 0xFF); val b = lin(srgb and 0xFF)
         return "[${r.toFloat()},${g.toFloat()},${b.toFloat()},1.0]"

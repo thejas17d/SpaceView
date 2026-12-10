@@ -2,7 +2,6 @@
 <!-- M4 Place in room (Builder A). Machine-drafted Hindi: needs native review before release (PLAN §9). -->
 <resources>
     <string name="place_close">बंद करें</string>
-    <string name="place_true_size">1:1 असली आकार</string>
     <string name="place_true_size_a11y">असली आकार में दिखाया गया है। आकार लॉक है।</string>
     <string name="place_mesh_label">अनुमानित 3D आकार · मापा गया साइज़</string>
     <string name="place_mesh_fallback">3D आकार उपलब्ध नहीं है; मापा गया बॉक्स दिखाया जा रहा है</string>
@@ -22,7 +21,7 @@
     <string name="place_hint_searching_table">टेबल की ऊपरी सतह की ओर फ़ोन करें।</string>
     <string name="place_hint_searching_wall">दीवार की ओर फ़ोन करें। सादी दीवार में थोड़ा समय लग सकता है।</string>
     <string name="place_hint_preview">यहाँ रखने के लिए \'रखें\' दबाएँ।</string>
-    <string name="place_hint_placed">असली आकार में रखा गया। तीरों से इसे थोड़ा खिसकाएँ।</string>
+    <string name="place_hint_placed">नापे गए आकार में रखा गया। तीरों से इसे थोड़ा खिसकाएँ।</string>
     <string name="place_hint_tracking_lost">कमरे का ट्रैक छूट गया। फ़ोन वापस उस जगह की ओर करें जहाँ आइटम था।</string>
     <string name="place_hint_restored">ऐप फिर से शुरू हुआ, इसलिए आइटम हटा लिया गया। इसे फिर से रखें।</string>
 
@@ -45,7 +44,7 @@
     <string name="place_nudge_away">1 cm दूर</string>
     <string name="place_nudge_closer">1 cm पास</string>
     <string name="place_eye_level">आँखों की ऊँचाई (145 cm)</string>
-    <string name="place_height">बीच का हिस्सा फ़र्श से %1$s ऊपर</string>
+    <string name="place_height">बीच का हिस्सा फ़र्श से लगभग %1$s ऊपर</string>
     <string name="place_place_failed">वहाँ नहीं रखा जा सका। फिर से कोशिश करें।</string>
 
     <string name="place_check_fit">फ़िट जाँचें</string>
@@ -77,4 +76,12 @@
     <string name="place_amount_in">%1$d in</string>
 
     <string name="gallery_kind_furniture">फ़र्नीचर</string>
+    <!-- 2026-12-01 Place accuracy round (Place audit M1–M6). -->
+    <string name="place_true_size_dims">1:1 असली आकार · %1$s</string>
+    <string name="place_hint_not_floor">यह फ़र्श नहीं है। फ़र्श पर निशाना रखें, या टेबल चुनें।</string>
+    <string name="place_hint_wall_unsure">यहाँ दीवार का कोण पता नहीं चल रहा। दीवार के किसी ऐसे हिस्से पर निशाना रखें जिस पर कुछ बनावट हो, या दीवार–फ़र्श की लाइन इस्तेमाल करें।</string>
+    <string name="place_below_floor">इसका निचला किनारा फ़र्श से नीचे है। इसे ऊपर करें।</string>
+    <string name="place_fit_preset">तुलना किया गया एक माप नापा नहीं गया (एक आम माप लिया गया है), इसलिए यह फ़िट या बहुत बड़ा नहीं बता सकता।</string>
+    <string name="place_fit_mismatch">जगह किसी दूसरी सतह पर नापी गई थी। इसे यहाँ फिर से नापें।</string>
+    <string name="place_front_face_only">सामने का हिस्सा असली आकार में दिखाया गया है। गहराई तस्वीर में नहीं दिखती।</string>
 </resources>

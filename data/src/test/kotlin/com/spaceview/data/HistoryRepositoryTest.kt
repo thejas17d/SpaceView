@@ -1,6 +1,7 @@
 package com.spaceview.data
 
 import com.spaceview.data.gallery.CaptureMethod
+import com.spaceview.data.gallery.GalleryTransactions
 import com.spaceview.data.history.MeasurementDao
 import com.spaceview.data.history.MeasurementEntity
 import com.spaceview.data.history.MeasurementKind
@@ -95,6 +96,37 @@ class HistoryRepositoryTest {
         assertEquals(1, repo.observeHistory().first().size)
         repo.delete(id)
         assertEquals(0, repo.observeHistory().first().size)
+    }
+
+    /** 2026-12-01 audit item 12: insert and trim are one transaction; a failed trim leaves no half-saved row. */
+    @Test
+    fun aFailedTrimRollsTheInsertBack() = runTest {
+        val inner = FakeDao()
+        var failTrim = true
+        val dao = object : MeasurementDao by inner {
+            override suspend fun trimTo(keep: Int) = if (failTrim) throw java.io.IOException("disk") else inner.trimTo(keep)
+        }
+        // Rolls the fake back when the block throws, like a Room transaction.
+        val tx = object : GalleryTransactions {
+            override suspend fun <R> run(block: suspend () -> R): R {
+                val snapshot = inner.rows.value
+                try {
+                    return block()
+                } catch (e: Throwable) {
+                    inner.rows.value = snapshot
+                    throw e
+                }
+            }
+        }
+        val repo = MeasurementRepository(dao, tx)
+        try {
+            repo.save(MeasurementKind.DISTANCE, Measurement(1.0, 0.01), quality = Quality.GOOD, context = MeasureContext.OBJECT, calibrated = false, timestampMillis = 1L)
+            throw AssertionError("expected an exception")
+        } catch (_: java.io.IOException) {}
+        assertEquals("the insert was rolled back with the trim", 0, inner.count())
+        failTrim = false
+        repo.save(MeasurementKind.DISTANCE, Measurement(1.0, 0.01), quality = Quality.GOOD, context = MeasureContext.OBJECT, calibrated = false, timestampMillis = 2L)
+        assertEquals(1, inner.count())
     }
 
     /** M2 review minor 9: a failing database (disk full, corrupt file) never crashes the UI calls. */

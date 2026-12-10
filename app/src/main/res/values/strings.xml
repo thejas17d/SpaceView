@@ -134,7 +134,7 @@
     <string name="accuracy_good">Good</string>
     <string name="accuracy_fair">Fair</string>
     <string name="accuracy_rough">Rough</string>
-    <string name="accuracy_good_hint">Within about half a centimetre.</string>
+    <string name="accuracy_good_hint" formatted="false">Within about 1% (5 mm on small items). The ± shows the exact margin.</string>
     <string name="accuracy_fair_hint">Fine for planning. Check before buying.</string>
     <string name="accuracy_rough_hint">Rough estimate. Move closer or add light.</string>
     <string name="a11y_accuracy_good">Good accuracy</string>

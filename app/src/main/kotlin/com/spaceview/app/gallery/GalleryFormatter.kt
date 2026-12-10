@@ -41,8 +41,12 @@ object GalleryFormatter {
         Units.formatForContext(measurement(d), contextFor(kind), pref)
 
     /** "45.5 × 61 × ~2.5 cm" / "18 × 24 × ~1 in" / "1′ 6″ × 2′ × 1″" in [unit] (default: the item's primary unit). */
-    fun compactDims(item: GalleryItem, pref: UnitPreference, unit: LengthUnit = primaryUnit(item.kind, pref)): String {
-        val values = listOf(item.width, item.height, item.depth).joinToString(" × ") { d ->
+    fun compactDims(item: GalleryItem, pref: UnitPreference, unit: LengthUnit = primaryUnit(item.kind, pref)): String =
+        compactDims(listOf(item.width, item.height, item.depth), unit)
+
+    /** [dims] as "45.5 × 61 × ~2.5 cm" in [unit] ("~" marks a preset or typed value). */
+    fun compactDims(dims: List<Dimension>, unit: LengthUnit): String {
+        val values = dims.joinToString(" × ") { d ->
             val v = Units.format(measurement(d), unit).value
             if (d.isEstimate) "$ESTIMATE_MARK$v" else v
         }
@@ -50,16 +54,19 @@ object GalleryFormatter {
     }
 
     /** Largest ± of the measured dimensions in the item's primary unit ("± 1 cm", "± 1/4 in"); null if none is measured. */
-    fun maxPlusMinus(item: GalleryItem, pref: UnitPreference): String? {
-        val bound = listOf(item.width, item.height, item.depth).filter { !it.isEstimate }.maxOfOrNull { it.bound95 } ?: return null
+    fun maxPlusMinus(item: GalleryItem, pref: UnitPreference): String? =
+        maxPlusMinus(listOf(item.width, item.height, item.depth), primaryUnit(item.kind, pref))
+
+    /** Largest ± of the measured [dims] in [unit]; null if none is measured. */
+    fun maxPlusMinus(dims: List<Dimension>, unit: LengthUnit): String? {
+        val bound = dims.filter { !it.isEstimate }.maxOfOrNull { it.bound95 } ?: return null
         if (bound <= 0.0) return null
-        val unit = primaryUnit(item.kind, pref)
         val pm = Units.format(Measurement(0.0, bound / Uncertainty.K95), unit).plusMinus ?: return null
         return if (unit == LengthUnit.FEET_INCHES) "± $pm" else "± $pm ${unit.symbol}"
     }
 
     /**
-     * Diagonal of the front face (TVs and monitors), and whether it rests on an estimate.
+     * Diagonal of the front face (TVs and frames), and whether it rests on an estimate.
      *
      * The stored W and H ± are totals whose largest part, the tracking scale error, is shared by both sides, so
      * they must not be combined as independent (that understated the engine's diagonal ± by 20–27%). The
@@ -79,21 +86,50 @@ object GalleryFormatter {
     }
 
     /**
-     * Short TV diagonal for the card and share text, without ±; null for other kinds. Inches as TVs are sold
-     * ("43.0 in"); with the metric preference cm first ("109 cm (43.0 in)"). "~" when estimated.
+     * Kinds whose front-face diagonal is shown: TVs and frames, in the Review, the gallery and the share text alike
+     * (2026-12-01 audit item 5; the Review already showed a frame's).
+     */
+    fun hasDiagonal(kind: ObjectKind): Boolean = kind == ObjectKind.TV || kind == ObjectKind.FRAME
+
+    /** Unit context of a diagonal: a TV's in inches as TVs are sold; a frame's like its sides. */
+    fun diagonalContext(kind: ObjectKind): MeasureContext = if (kind == ObjectKind.TV) MeasureContext.TV else contextFor(kind)
+
+    /**
+     * Short diagonal (TVs and frames, [hasDiagonal]) for the card and share text, without ±; null for other kinds. A
+     * TV's in inches as TVs are sold ("43.0 in"), a frame's in its own units; with the metric preference cm first
+     * ("109 cm (43.0 in)"). "~" when estimated.
      */
     fun diagonalShort(item: GalleryItem, pref: UnitPreference): String? {
-        if (item.kind != ObjectKind.TV) return null
+        if (!hasDiagonal(item.kind)) return null
         val (m, estimate) = diagonal(item)
-        val f = Units.formatForContext(m, MeasureContext.TV, pref)
+        val f = Units.formatForContext(m, diagonalContext(item.kind), pref)
         val primary = if (f.primary.unit == LengthUnit.FEET_INCHES) f.primary.value else "${f.primary.value} ${f.primary.unitSymbol}"
         val mark = if (estimate) ESTIMATE_MARK else ""
         return if (pref == UnitPreference.METRIC && f.secondary != null) "$mark$primary ($mark${f.secondary})" else "$mark$primary"
     }
 
-    /** TV diagonal with its ± in inches plus cm ("43.0 in ± 0.9 (109 cm)"); no ± when estimated; null for other kinds. */
+    /**
+     * Diagonal with its ± (the fully correlated bound of [diagonal]) and the secondary unit ("43.0 in ± 0.9 (109 cm)");
+     * no ± when estimated; null for kinds without one ([hasDiagonal]).
+     */
     fun diagonalDetail(item: GalleryItem, pref: UnitPreference): ContextFormatted? =
-        if (item.kind != ObjectKind.TV) null else Units.formatForContext(diagonal(item).first, MeasureContext.TV, pref)
+        if (!hasDiagonal(item.kind)) null else Units.formatForContext(diagonal(item).first, diagonalContext(item.kind), pref)
+
+    /**
+     * W:H at which an item's picture is drawn (2026-12-01 audit item 4): the item's own width over height, which is
+     * what its model in the room is, in the Review and the gallery alike (never the bitmap's pixel aspect, which an
+     * edit no longer matches). No clamp: the caller letterboxes it. Null for a non-finite or non-positive ratio.
+     */
+    fun pictureAspect(width: Dimension, height: Dimension): Float? =
+        (width.meters / height.meters).toFloat().takeIf { it.isFinite() && it > 0f }
+
+    fun pictureAspect(item: GalleryItem): Float? = pictureAspect(item.width, item.height)
+
+    /**
+     * True while at least one side is still measured, so the share text may say "measured with SpaceView"
+     * (2026-12-01 audit item 6); false once every side is typed or preset.
+     */
+    fun claimsMeasured(item: GalleryItem): Boolean = !item.allEstimated
 
     /**
      * Compact dimensions as TalkBack should read them: "18 by 24 by about 1 in" ("~" has no spoken meaning).

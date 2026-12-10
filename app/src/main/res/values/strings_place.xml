@@ -2,7 +2,6 @@
 <!-- M4 Place in room (Builder A). Every key also lives in values-hi/strings_place.xml. -->
 <resources>
     <string name="place_close">Close</string>
-    <string name="place_true_size">1:1 True size</string>
     <string name="place_true_size_a11y">Shown at true size. The size is locked.</string>
     <string name="place_mesh_label">Approximate 3D shape · measured size</string>
     <string name="place_mesh_fallback">3D shape unavailable; showing the measured box</string>
@@ -22,7 +21,7 @@
     <string name="place_hint_searching_table">Point at the table top.</string>
     <string name="place_hint_searching_wall">Point at the wall. Plain walls can take a while.</string>
     <string name="place_hint_preview">Tap Place to put it here.</string>
-    <string name="place_hint_placed">Placed at true size. Nudge it with the arrows.</string>
+    <string name="place_hint_placed">Placed at its measured size. Nudge it with the arrows.</string>
     <string name="place_hint_tracking_lost">Lost track of the room. Point back at where the item was.</string>
     <string name="place_hint_restored">The app was restarted, so the item was picked up. Place it again.</string>
 
@@ -45,7 +44,7 @@
     <string name="place_nudge_away">Move away 1 cm</string>
     <string name="place_nudge_closer">Move closer 1 cm</string>
     <string name="place_eye_level">Eye level (145 cm)</string>
-    <string name="place_height">Centre %1$s above the floor</string>
+    <string name="place_height">Centre about %1$s above the floor</string>
     <string name="place_place_failed">Couldn\'t place it there. Try again.</string>
 
     <string name="place_check_fit">Check the fit</string>
@@ -75,6 +74,15 @@
     <string name="place_fit_space">Space: %1$s</string>
     <string name="place_amount_cm">%1$d cm</string>
     <string name="place_amount_in">%1$d in</string>
+
+    <!-- 2026-12-01 Place accuracy round (Place audit M1–M6). -->
+    <string name="place_true_size_dims">1:1 True size · %1$s</string>
+    <string name="place_hint_not_floor">That isn\'t the floor. Aim at the floor, or choose Table.</string>
+    <string name="place_hint_wall_unsure">Can\'t tell the wall\'s angle here. Aim at a part of the wall with some texture, or use the wall–floor line.</string>
+    <string name="place_below_floor">Its bottom edge is below the floor. Move it up.</string>
+    <string name="place_fit_preset">One of the sizes compared isn\'t measured (a typical value is used), so this can\'t say Fits or Too big.</string>
+    <string name="place_fit_mismatch">The space was measured on another surface. Measure it again here.</string>
+    <string name="place_front_face_only">The front face is shown at true size. The depth isn\'t shown in the picture.</string>
 
     <string name="gallery_kind_furniture">Furniture</string>
 </resources>

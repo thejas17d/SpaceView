@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Per-app language (Android 13+: Settings > Apps > SpaceView > Language). Keep in sync with
+     androidResources.localeFilters in app/build.gradle.kts (en, hi). English is the default (values/). -->
+<locale-config xmlns:android="http://schemas.android.com/apk/res/android">
+    <locale android:name="en" />
+    <locale android:name="hi" />
+</locale-config>

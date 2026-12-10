@@ -111,7 +111,7 @@ fun HelpScreen(
                 Paragraph(R.string.help_restore_body)
             }
             HelpSection(R.string.help_privacy_title) {
-                Paragraph(R.string.help_privacy_body)
+                Paragraph(R.string.help_privacy_body_rc2)
             }
             HelpSection(R.string.help_contact_title) {
                 if (supportEmail != null) {

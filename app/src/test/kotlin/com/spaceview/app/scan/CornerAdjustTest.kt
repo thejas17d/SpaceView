@@ -242,6 +242,22 @@ class CornerAdjustTest {
         assertEquals("kept inside the photo", 0f, moved(c, 0, -50f, 0f, 100f, 100f)[0], 0f)
     }
 
+    /** Re-review minor 6: a provisional (pre-warm-up) outline keeps its extra scale σ through Adjust corners and restore. */
+    @Test fun aProvisionalOutlineKeepsItsWarmUpSigmaWhenCornersMove() {
+        val provisional = auto.withExtraScaleSigma(0.05)
+        val plain = CornerAdjust.outline(auto, px(), camera, DeviceTier.NO_DEPTH)!!
+        val adjusted = CornerAdjust.outline(provisional, px(), camera, DeviceTier.NO_DEPTH)!!
+        assertEquals(plain.width.value, adjusted.width.value, 1e-12)
+        val expected = kotlin.math.sqrt(plain.width.sigma * plain.width.sigma + (0.05 * plain.width.value).let { it * it })
+        assertEquals(expected, adjusted.width.sigma, 1e-12)
+        assertEquals(0.05, adjusted.extraScaleSigmaRel, 0.0)
+        // It survives process death (snapshot v2), and a v1 snapshot (older build) restores with none.
+        val restored = ReviewSnapshot.decodeOutline(ReviewSnapshot.encodeOutline(provisional))!!
+        assertEquals(0.05, restored.extraScaleSigmaRel, 0.0)
+        val v1 = ReviewSnapshot.encodeOutline(auto).let { a -> a.copyOf(a.size - 1).also { it[0] = 1.0 } }
+        assertEquals(0.0, ReviewSnapshot.decodeOutline(v1)!!.extraScaleSigmaRel, 0.0)
+    }
+
     @Test fun snapshotRoundTripsTheReview() {
         val o = ReviewSnapshot.decodeOutline(ReviewSnapshot.encodeOutline(auto))!!
         assertEquals(auto.width.value, o.width.value, 0.0); assertEquals(auto.height.sigma, o.height.sigma, 0.0)

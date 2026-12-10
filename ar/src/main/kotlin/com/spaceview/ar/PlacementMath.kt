@@ -66,6 +66,52 @@ object PlacementMath {
     /** A surface whose normal is within this angle of world up counts as horizontal (floor / table). */
     const val HORIZONTAL_MAX_TILT_DEG = 15.0
 
+    /**
+     * Floor items stand on the **floor**, not on whatever the crosshair hit (2026-12-01 Place audit M1): a hit within
+     * this (m) of the robust floor height is snapped onto it (a feature point mirrored a few cm under a polished floor,
+     * ±1 cm point noise, a rug).
+     */
+    const val FLOOR_SNAP_M = 0.03
+
+    /**
+     * A hit at least this (m) **above** the floor estimate is furniture (a table, a bed, a box top) and a floor item is
+     * not placed there. Lower hits are used as they are (a step, a threshold), and so is any hit **below** the
+     * estimate: the estimate itself may sit on furniture when ARCore never made a plane of a glossy floor, or the room
+     * may be split-level (re-review M1), and refusing the real floor would be worse than standing on what is there.
+     */
+    const val NOT_FLOOR_ABOVE_M = 0.25
+
+    /**
+     * The height (world y) a floor item stands at for a hit at [hitY]: [floorY] when the hit is within [FLOOR_SNAP_M]
+     * of it, null when it is [NOT_FLOOR_ABOVE_M] or more above it (furniture), otherwise [hitY] itself (also while the
+     * floor is not known yet).
+     */
+    fun floorStandY(hitY: Double, floorY: Double?): Double? = when {
+        floorY == null -> hitY
+        abs(hitY - floorY) <= FLOOR_SNAP_M -> floorY
+        hitY - floorY >= NOT_FLOOR_ABOVE_M -> null
+        else -> hitY
+    }
+
+    /**
+     * A wall item takes its angle only from a real wall plane (2026-12-01 Place audit M2): an ARCore vertical plane,
+     * inside its polygon or extended past it. A single feature point's normal can be 10–15° off, which leaves a 1.2 m TV
+     * 10 cm off the wall at one end; without a plane the user is offered the wall–floor line instead.
+     */
+    fun trustsWallNormal(kind: HitKind?): Boolean = kind == HitKind.PLANE
+
+    /**
+     * How far (m) the lowest point of [item] at model [pose] is above the floor at [floorY]: negative = below the floor.
+     */
+    fun bottomAboveFloor(item: PlacedItem, pose: Pose, floorY: Double): Double {
+        var lowest = Double.POSITIVE_INFINITY
+        for (sx in doubleArrayOf(-0.5, 0.5)) for (sy in doubleArrayOf(-0.5, 0.5)) for (sz in doubleArrayOf(-0.5, 0.5)) {
+            val corner = item.centre + Vec3(sx * item.widthM, sy * item.heightM, sz * item.depthM)
+            lowest = minOf(lowest, pose.transformPoint(corner).y)
+        }
+        return lowest - floorY
+    }
+
     /** A surface whose normal is within this angle of horizontal counts as a wall. */
     const val WALL_MAX_TILT_DEG = 15.0
 

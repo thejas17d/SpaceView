@@ -178,19 +178,24 @@ class PlaceViewModel(
             savedState[KEY_SPACE] = doubleArrayOf(
                 reading.kind.ordinal.toDouble(), reading.primaryM, reading.primarySigma,
                 reading.secondaryM ?: Double.NaN, reading.secondarySigma ?: Double.NaN, if (reading.primaryHorizontal) 1.0 else 0.0,
+                when (reading.onWall) { true -> 1.0; false -> 0.0; null -> Double.NaN },
             )
         }
     }
 
-    /** The verdict for the current space, or null without one. */
-    fun verdict(model: PlacementModel, target: SurfaceTarget, space: SpaceReading?): PlaceFit? {
+    /** The verdict for the current space with the item turned by [spinDeg] as placed, or null without one. */
+    fun verdict(model: PlacementModel, target: SurfaceTarget, space: SpaceReading?, spinDeg: Int = 0): PlaceFit? {
         space ?: return null
-        return PlaceVerdict.evaluate(model.kind, model.width, model.height, model.depth, target.isWall, space)
+        return PlaceVerdict.evaluate(model.kind, model.width, model.height, model.depth, target.isWall, space, spinDeg)
     }
+
+    /** The space is a rectangle measured on the other kind of surface than [target] (no verdict; measure it again). */
+    fun spaceMismatch(target: SurfaceTarget, space: SpaceReading?): Boolean =
+        space != null && PlaceVerdict.mismatch(target.isWall, space)
 
     private fun readSpace(): SpaceReading? {
         val a = savedState.get<DoubleArray>(KEY_SPACE) ?: return null
-        if (a.size != 6) return null
+        if (a.size != 6 && a.size != 7) return null
         val kind = SpaceKind.entries.getOrNull(a[0].toInt()) ?: return null
         return SpaceReading(
             kind = kind,
@@ -199,6 +204,7 @@ class PlaceViewModel(
             secondaryM = a[3].takeIf { it.isFinite() },
             secondarySigma = a[4].takeIf { it.isFinite() },
             primaryHorizontal = a[5] != 0.0,
+            onWall = a.getOrNull(6)?.takeIf { it.isFinite() }?.let { it != 0.0 },
         )
     }
 

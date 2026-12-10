@@ -68,6 +68,7 @@ import com.spaceview.ar.PlacementState
 import com.spaceview.ar.PlacementStatus
 import com.spaceview.ar.Reading
 import com.spaceview.ar.SurfaceTarget
+import com.spaceview.data.gallery.ObjectKind
 import com.spaceview.data.gallery.PlacementModel
 import com.spaceview.engine.Fit
 import com.spaceview.engine.ModelKind
@@ -204,7 +205,8 @@ private fun PlaceArScreen(loaded: LoadedModel, vm: PlaceViewModel, onBack: () ->
                 sessionFailed = sessionFailed,
                 placeFailed = placeFailed,
                 notOnFloor = notOnFloor,
-                verdict = vm.verdict(model, status.target, space),
+                verdict = vm.verdict(model, status.target, space, status.spinDeg),
+                spaceMismatch = vm.spaceMismatch(status.target, space),
                 spaceBeforePause = vm.spaceMeasuredBeforePause(status.pauses),
                 onClose = onBack,
                 onRetrySession = { sessionFailed = false; sessionKey++ },
@@ -306,6 +308,7 @@ private fun PlaceHud(
     placeFailed: Boolean,
     notOnFloor: Boolean,
     verdict: PlaceFit?,
+    spaceMismatch: Boolean,
     spaceBeforePause: Boolean,
     onClose: () -> Unit,
     onRetrySession: () -> Unit,
@@ -331,12 +334,18 @@ private fun PlaceHud(
         // ---- top: close, true-size chip, surface chips ----
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ChromeIconButton(onClick = onClose, description = R.string.place_close) { CloseGlyph(it) }
-            val trueSize = stringResource(R.string.place_true_size_a11y)
+            // Place audit M5: the chip says what "true size" rests on: the measured W × H (× D) and its ±, with "~" for a
+            // typed or preset side, so a Rough item never looks as exact as a Good one.
+            val sizeText = PlaceText.sizeLine(model, units)
+            val trueSize = stringResource(R.string.place_true_size_a11y) + " " + spokenText(sizeText)
             Surface(shape = MaterialTheme.shapes.small, color = chrome, modifier = Modifier.semantics { contentDescription = trueSize }) {
-                Text(stringResource(R.string.place_true_size), color = onChrome, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+                Text(stringResource(R.string.place_true_size_dims, sizeText), color = onChrome, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
             }
         }
         // Legacy 3D scans say what they are; any model that had to fall back to the row's box says so (PLAN v3 W1).
+        if (PlaceText.frontFaceOnly(model)) {
+            ChromeNote(stringResource(R.string.place_front_face_only))
+        }
         if (model.meshFallback) {
             ChromeNote(stringResource(R.string.place_mesh_fallback))
         } else if (model.modelKind == ModelKind.MESH_DEVICE || model.modelKind == ModelKind.MESH_CLOUD) {
@@ -367,6 +376,7 @@ private fun PlaceHud(
             else -> hintFor(status, restoredNote)
         }
         ChromeNote(stringResource(hint), live = true)
+        if (status.belowFloor && fitMode == FitMode.OFF) ChromeNote(stringResource(R.string.place_below_floor), live = true)
         if (sessionFailed) {
             Button(onClick = onRetrySession) { Text(stringResource(R.string.place_retry)) }
         }
@@ -376,11 +386,18 @@ private fun PlaceHud(
         }
         val height = status.centreHeightM
         if (height != null && status.state is PlacementState.Placed && fitMode == FitMode.OFF) {
-            ChromeNote(stringResource(R.string.place_height, MeasureFormatter.targetDistance((height * 100).toInt(), units)))
+            ChromeNote(stringResource(R.string.place_height, MeasureFormatter.targetDistance(kotlin.math.round(height * 100).toInt(), units)))
             if (status.target.isWall) HeightSlider(height, units, onCentreHeight)
         }
 
         // ---- verdict ----
+        if (spaceMismatch && space != null && fitMode == FitMode.OFF) {
+            ChromeNote(stringResource(R.string.place_fit_mismatch), live = true)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { onFitMode(if (space.kind == SpaceKind.GAP) FitMode.GAP else FitMode.AREA) }) { Text(stringResource(R.string.place_fit_again)) }
+                OutlinedButton(onClick = onClearSpace) { Text(stringResource(R.string.place_fit_clear)) }
+            }
+        }
         if (verdict != null && space != null && fitMode == FitMode.OFF) {
             FitCard(verdict, space, units, spaceBeforePause, onAgain = { onFitMode(if (space.kind == SpaceKind.GAP) FitMode.GAP else FitMode.AREA) }, onClear = onClearSpace)
         }
@@ -414,6 +431,9 @@ private fun hintFor(status: PlacementStatus, restored: Boolean): Int = when (val
     PlacementState.Searching -> when {
         restored -> R.string.place_hint_restored
         !status.cameraTracking -> R.string.place_hint_init
+        // Place audit M2 / M1: say why nothing is previewed.
+        status.wallUnsure -> R.string.place_hint_wall_unsure
+        status.notFloor -> R.string.place_hint_not_floor
         status.target.isWall -> R.string.place_hint_searching_wall
         status.target == SurfaceTarget.TABLE -> R.string.place_hint_searching_table
         else -> R.string.place_hint_searching_floor
@@ -502,6 +522,9 @@ private fun FitControls(
             }
             ChromeNote(text, live = true)
         }
+        // Same coaching as Measure (re-review minor 4): a space tapped before the warm-up sweep is provisional (wider ±)
+        // until the phone has moved, and "+" waits while a tap is being placed.
+        if (measure.provisional) ChromeNote(stringResource(R.string.measure_confirm_size), live = true)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedButton(onClick = { onFitMode(FitMode.OFF) }) { Text(stringResource(R.string.place_cancel)) }
             if (measure.pointCount > 0) OutlinedButton(onClick = onUndo) { Text(stringResource(R.string.place_undo)) }
@@ -509,7 +532,7 @@ private fun FitControls(
             if (done) {
                 Button(onClick = { onUse(reading!!) }) { Text(stringResource(R.string.place_use_measurement)) }
             } else {
-                AddPointButton(onClick = onAddPoint, enabled = measure.sessionRunning)
+                AddPointButton(onClick = onAddPoint, enabled = measure.sessionRunning && !measure.pendingCommit)
             }
         }
     }
@@ -540,6 +563,7 @@ private fun FitCard(fit: PlaceFit, space: SpaceReading, units: UnitPreference, b
                     FitAxis.DEPTH -> R.string.place_fit_axis_depth
                 }))
                 if (fit.usedTypedSize) add(stringResource(R.string.place_fit_typed))
+                if (fit.presetLimited) add(stringResource(R.string.place_fit_preset))
                 if (fit.widthOnly) {
                     add(stringResource(R.string.place_fit_width_only))
                 } else if (fit.heightNotChecked) {
@@ -622,11 +646,43 @@ internal fun spaceOf(reading: Reading, session: MeasureSession): SpaceReading {
     } else {
         true
     }
-    return SpaceReading(SpaceKind.AREA, primary.value, primary.sigma, secondary.value, secondary.sigma, horizontalFirst)
+    val onWall = if (p.size >= 3) PlaceGeometry.rectangleOnWall(p[1] - p[0], p[2] - p[1]) else null
+    return SpaceReading(SpaceKind.AREA, primary.value, primary.sigma, secondary.value, secondary.sigma, horizontalFirst, onWall)
+}
+
+/** Pure text rules for the Place HUD (JVM-tested). */
+internal object PlaceText {
+    /**
+     * The measured size the chip shows: W × H for a flat cutout (what is drawn), W × H × D otherwise, in the item's
+     * primary unit, "~" on a typed or preset side, then the largest ± of the measured sides ("60 × 40 cm ± 1 cm").
+     */
+    fun sizeLine(model: PlacementModel, units: UnitPreference): String {
+        val unit = com.spaceview.app.gallery.GalleryFormatter.primaryUnit(model.kind, units)
+        val dims = if (isFlatCutout(model)) listOf(model.width, model.height) else listOf(model.width, model.height, model.depth)
+        val text = com.spaceview.app.gallery.GalleryFormatter.compactDims(dims, unit)
+        val pm = com.spaceview.app.gallery.GalleryFormatter.maxPlusMinus(dims, unit)
+        return if (pm != null) "$text $pm" else text
+    }
+
+    /** A box / other object shown as its front-face cutout: true size at that face only (Place audit M6). */
+    fun frontFaceOnly(model: PlacementModel): Boolean =
+        model.modelKind == ModelKind.CUTOUT && !model.meshFallback && model.kind != ObjectKind.FRAME && model.kind != ObjectKind.TV
+
+    private fun isFlatCutout(model: PlacementModel): Boolean = model.modelKind == ModelKind.CUTOUT && !model.meshFallback
 }
 
 /** Pure helpers for the space reading (JVM-tested). */
 internal object PlaceGeometry {
+    /**
+     * Whether a rectangle with corner edges [e1], [e2] lies on a wall (its normal within 45° of horizontal) rather than a
+     * floor or table; null when the edges are degenerate (Place audit M3: a space is only compared on its own surface).
+     */
+    fun rectangleOnWall(e1: com.spaceview.engine.Vec3, e2: com.spaceview.engine.Vec3): Boolean? {
+        val n = e1 cross e2
+        if (n.length < 1e-9) return null
+        return kotlin.math.abs(n.normalized().y) < kotlin.math.sqrt(0.5)
+    }
+
     /** True when [primaryM] is the length of the more horizontal of the two corner edges [e1], [e2]. */
     fun primaryIsHorizontal(primaryM: Double, secondaryM: Double, e1: com.spaceview.engine.Vec3, e2: com.spaceview.engine.Vec3): Boolean {
         fun tilt(e: com.spaceview.engine.Vec3) = if (e.length < 1e-9) 1.0 else abs(e.y) / e.length

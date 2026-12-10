@@ -195,8 +195,16 @@ class UncertaintyModel(
      * Override only to tune from bench data or to test other terms in isolation.
      */
     val absFloor95: Double = tier.absFloor95,
+    /**
+     * Extra 1σ relative scale error added in quadrature on top of everything else, calibrated or not: the session's
+     * visual-inertial scale is not settled yet (a point tapped before the scale warm-up sweep, `ScaleWarmUp`). 0 normally.
+     */
+    val extraScaleSigmaRel: Double = 0.0,
 ) {
-    init { require(scaleSigmaRel >= 0 && calibratedScaleFloorRel >= 0 && absFloor95 >= 0 && absFloor95.isFinite()) }
+    init {
+        require(scaleSigmaRel >= 0 && calibratedScaleFloorRel >= 0 && absFloor95 >= 0 && absFloor95.isFinite())
+        require(extraScaleSigmaRel >= 0 && extraScaleSigmaRel.isFinite())
+    }
 
     /** 1σ floor added in quadrature to every measured length ([absFloor95] / K95). */
     val floorLengthSigma: Double get() = absFloor95 / Uncertainty.K95
@@ -210,12 +218,18 @@ class UncertaintyModel(
     /** 1σ relative scale error actually used. */
     val effectiveScaleSigmaRel: Double
         get() {
-            val c = calibration ?: return scaleSigmaRel
-            return sqrt(c.relSigma * c.relSigma + calibratedScaleFloorRel * calibratedScaleFloorRel)
+            val c = calibration
+            val base = if (c == null) scaleSigmaRel else sqrt(c.relSigma * c.relSigma + calibratedScaleFloorRel * calibratedScaleFloorRel)
+            return if (extraScaleSigmaRel == 0.0) base else sqrt(base * base + extraScaleSigmaRel * extraScaleSigmaRel)
         }
 
     /** Same model with [c] applied (null removes calibration). */
-    fun withCalibration(c: ScaleCalibration?) = UncertaintyModel(tier, c, scaleSigmaRel, calibratedScaleFloorRel, absFloor95)
+    fun withCalibration(c: ScaleCalibration?) =
+        UncertaintyModel(tier, c, scaleSigmaRel, calibratedScaleFloorRel, absFloor95, extraScaleSigmaRel)
+
+    /** Same model with [rel] as its extra relative scale σ (see [extraScaleSigmaRel]). */
+    fun withExtraScaleSigma(rel: Double) =
+        UncertaintyModel(tier, calibration, scaleSigmaRel, calibratedScaleFloorRel, absFloor95, rel)
 
     /**
      * This model if its calibration (if any) is valid for a measurement on [plane] at [rangeM], otherwise

@@ -117,8 +117,9 @@ object BlurGate {
 }
 
 /**
- * Scale warm-up (research C12, §3 rank 8): visual-inertial scale needs translation, not time. Before the first commit of
- * an AR session the camera must have travelled [MIN_PATH_M] in total and turned [MIN_TURN_DEG].
+ * Scale warm-up (research C12, §3 rank 8): visual-inertial scale needs translation, not time. Until the camera has
+ * travelled [MIN_PATH_M] in total and turned [MIN_TURN_DEG] in an AR session, hands-free drops and the rectangle finder
+ * wait, and a point tapped on "+" is placed but its reading is provisional, with the wider warm-up ± ([TapRules]).
  * One [add] per distinct tracked frame. [reset] when a new AR session is attached (`MeasureSession.onSessionCreated`);
  * a short loss of tracking does **not** reset it, because ARCore keeps the map (and its scale) through a recovery.
  *
@@ -234,5 +235,54 @@ class FinderPriority {
     companion object {
         /** The finder's head start before the dwell returns (ms). Tunable from the device test. */
         const val FALLBACK_MS = 6_000L
+    }
+}
+
+/**
+ * "+" places the point **where it was tapped** (2026-12-01 user feedback: "the button should work when we click on it and
+ * it should start measuring from there", "I don't want it to give false data"). Pure.
+ *
+ * - The tapped spot is the crosshair's surface point at the moment of the tap (the averaged estimate if one is ready,
+ *   else the raw surface point). The point that is placed is the steady estimate **at that spot**: within [spotTolerance]
+ *   of it. If the crosshair drifts away before the estimate is steady, nothing is placed ("hold steady"), rather than a
+ *   point somewhere the user never tapped.
+ * - A tap is never refused for the scale warm-up sweep any more; the reading is provisional instead ([extraScaleSigma]).
+ */
+object TapRules {
+    /**
+     * A tap with no surface under the crosshair takes the first surface point that appears within this (ms); later, the
+     * phone may have panned anywhere, so the tap fails ("can't find a surface here") instead.
+     */
+    const val ADOPT_MS = 500L
+
+    /** The placed estimate must be within max([SPOT_ABS_M], [SPOT_REL] × range) of the tapped spot. */
+    const val SPOT_ABS_M = 0.005
+    const val SPOT_REL = 0.01
+
+    /**
+     * 1σ relative scale error of a reading while the warm-up sweep is not done: visual-inertial scale is not settled
+     * before the camera has translated (research C12). Tunable from TESTING §27.
+     */
+    const val WARMUP_SCALE_SIGMA_REL = 0.05
+
+    /**
+     * Residual 1σ relative scale error of a reading with a point tapped before the sweep, once it is done: ARCore refines
+     * the anchored point, but how fully it removes the early scale error is a device-test question (TESTING §27).
+     */
+    const val WARMUP_RESIDUAL_SCALE_SIGMA_REL = 0.01
+
+    /** How far (m) the placed estimate may be from the tapped spot at [rangeM]. */
+    fun spotTolerance(rangeM: Double): Double =
+        maxOf(SPOT_ABS_M, SPOT_REL * (if (rangeM.isFinite() && rangeM > 0) rangeM else 0.0))
+
+    /** True when [estimate] (at [rangeM]) is the tapped spot [target]; a null target (no surface at the tap) accepts. */
+    fun onSpot(target: com.spaceview.engine.Vec3?, estimate: com.spaceview.engine.Vec3, rangeM: Double): Boolean =
+        target == null || target.distanceTo(estimate) <= spotTolerance(rangeM)
+
+    /** The extra relative scale σ of a reading: while [warming], or once done if a point was tapped before the sweep. */
+    fun extraScaleSigma(warming: Boolean, anyBeforeWarmUp: Boolean): Double = when {
+        warming -> WARMUP_SCALE_SIGMA_REL
+        anyBeforeWarmUp -> WARMUP_RESIDUAL_SCALE_SIGMA_REL
+        else -> 0.0
     }
 }

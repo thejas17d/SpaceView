@@ -49,14 +49,16 @@ import java.util.concurrent.atomic.AtomicBoolean
  * preloaded interstitial, shown **only** through [maybeShowAfterSave] and only when [AdPolicy]
  * allows it. If no ad is ready, nothing is shown and nothing waits.
  *
- * Interstitial flow after measuring ([MeasureVisitTracker], M2 review M6; contract K2):
- *  1. navigation calls [onMeasureEntered] / [onMeasureLeaving] around each Measure or Scan visit and
+ * Interstitial flow after saving ([MeasureVisitTracker], M2 review M6; contract K2; RC2 shell audit MAJOR 2):
+ *  1. navigation calls [onMeasureEntered] when a Measure or Scan visit starts and
  *     [onArScreenEntered] / [onArScreenLeft] around every AR/camera destination (Place included);
  *  2. [recordCompletedScan] marks the current visit as "saved" (never called from Place);
- *  3. leaving a visit with a save arms one pending chance; leaving without a save, or towards Place
- *     ([onVisitLeftWithoutAd]), never does;
- *  4. the next non-AR screen calls [onNonArScreenResumed] once it is RESUMED; that waits until no AR
- *     screen is composed, then asks [AdPolicy]. The ad therefore never opens over the camera.
+ *  3. the scan's non-AR **Saved** screen leaves through [leaveVisitAtAdSlot] on Done (or system Back): with a save
+ *     in the visit, [AdPolicy] is asked and a capped ad is shown **before** the navigation runs, as the transition
+ *     itself. It can never open after the next screen is visible, and never over the camera;
+ *  4. every other exit ([onVisitLeftWithoutAd]: Measure, which has no Saved / Done step, Place in my room, a
+ *     discarded scan) closes the visit and shows nothing, now or later. Non-AR screens only preload
+ *     ([onNonArScreenResumed]).
  *
  * Main-thread API: call everything from the main thread.
  */
@@ -122,19 +124,20 @@ class AdsManager(
     /** [maybeShowAfterSave] calls still deciding (the counters are read asynchronously) or showing. */
     private var afterSaveInFlight = 0
 
-    /** "Saved this visit", the pending after-measure chance and AR-foreground tracking. */
-    private val visits = MeasureVisitTracker(clock = clock)
-    private val arForeground = MutableStateFlow(false)
-    private var pendingShowJob: Job? = null
+    /** "Saved this visit" and AR-foreground tracking. */
+    private val visits = MeasureVisitTracker()
+
+    /** The visit whose ad-slot exit ([leaveVisitAtAdSlot]) is deciding or showing; a second tap is ignored. */
+    private var leavingVisit: String? = null
 
     /** True while an AR/camera destination is composed (the review prompt never asks then). */
     val arInForeground: Boolean get() = visits.arInForeground
 
     /**
-     * True while an after-save interstitial is owed for the current resume, being decided, or on screen. The
-     * in-app review prompt waits for it ("never right after an interstitial").
+     * True while an after-save interstitial is being decided or is on screen. The in-app review prompt waits for it
+     * ("never right after an interstitial").
      */
-    val interstitialBusy: Boolean get() = pendingShowJob?.isActive == true || afterSaveInFlight > 0 || showing
+    val interstitialBusy: Boolean get() = afterSaveInFlight > 0 || showing
 
     /**
      * Call from `MainActivity.onCreate` (after `setContent`). Defers all ads work until just after the
@@ -178,10 +181,8 @@ class AdsManager(
         if (allowed) {
             host?.get()?.takeIf { activityState.isAlive(it) }?.let { gatherConsent(it) } ?: startSdkIfAllowed()
         } else {
-            // Pro: no further ad requests. A loaded ad and a pending after-save chance are dropped.
+            // Pro: no further ad requests. A loaded ad is dropped (maybeShowAfterSave checks adsAllowed too).
             interstitial = null
-            pendingShowJob?.cancel()
-            pendingShowJob = null
         }
         updateCanShowAds()
     }
@@ -288,71 +289,67 @@ class AdsManager(
         }
     }
 
-    /** A Measure destination ([key] = its back-stack entry id) is on screen. */
+    /** A Measure or Scan destination ([key] = its back-stack entry id) is on screen. */
     fun onMeasureEntered(key: String) {
         visits.enterMeasure(key)
-        pendingShowJob?.cancel()
     }
 
     /**
-     * The user is leaving Measure visit [key] (call before popping it). Arms one after-measure
-     * chance only if a result was saved during this visit.
-     */
-    fun onMeasureLeaving(key: String) {
-        val eligible = visits.leaveMeasure(key)
-        if (BuildConfig.DEBUG) log("Leaving measure, saved this visit=$eligible")
-    }
-
-    /**
-     * The user leaves visit [key] for Place in my room (or another action that must never show an ad):
-     * closes the visit without arming an after-save chance and drops any pending one.
+     * The user leaves visit [key] without an ad slot: Measure (no Saved / Done step), Place in my room, or a scan
+     * discarded before saving. Closes the visit; nothing is shown, now or on a later screen.
      */
     fun onVisitLeftWithoutAd(key: String) {
-        visits.leaveWithoutAd(key)
-        pendingShowJob?.cancel()
-        pendingShowJob = null
+        visits.leaveVisit(key)
     }
+
+    /**
+     * The user leaves visit [key] through an ad slot: **Done** (or system Back, [NextAction.BACK]) on the scan's
+     * non-AR Saved screen (ui-ux §5.2). Call it instead of navigating, from that RESUMED screen; [onContinue] is the
+     * navigation and runs exactly once:
+     * - something was saved in this visit: [maybeShowAfterSave] runs first, so a capped interstitial (if any) is
+     *   shown on the Saved screen as the transition, and [onContinue] runs when it closes. The ad can never open
+     *   after the next screen is visible;
+     * - nothing was saved (or the visit is already closed): [onContinue] runs at once, no ad.
+     *
+     * A second call for the same visit while the first is still deciding or showing is ignored (a double tap on Done
+     * must not navigate twice).
+     */
+    fun leaveVisitAtAdSlot(activity: Activity, key: String, nextAction: NextAction, onContinue: () -> Unit) {
+        if (leavingVisit == key) return
+        if (!visits.leaveVisit(key)) {
+            onContinue()
+            return
+        }
+        leavingVisit = key
+        maybeShowAfterSave(activity, nextAction) {
+            if (leavingVisit == key) leavingVisit = null
+            onContinue()
+        }
+    }
+
+    /** True while [leaveVisitAtAdSlot] for visit [key] is deciding or showing; navigation ignores other taps then. */
+    fun isLeavingVisit(key: String): Boolean = leavingVisit == key
 
     /** An AR/camera destination entered composition. Pair with [onArScreenLeft]. */
     fun onArScreenEntered() {
         visits.arScreenEntered()
-        arForeground.value = visits.arInForeground
     }
 
     /** An AR/camera destination left composition (after its exit transition). */
     fun onArScreenLeft() {
         visits.arScreenLeft()
-        arForeground.value = visits.arInForeground
     }
 
     /**
-     * Call when a non-AR screen (Home, History, Settings) reaches RESUMED. Uses a pending
-     * after-measure chance once the AR screen has left composition; otherwise preloads an
-     * interstitial if an upcoming exit could be eligible. Pair with [onNonArScreenPaused].
+     * Call when a non-AR screen (Home, History, Settings, the scan's Saved screen) reaches RESUMED. Retries a
+     * deferred consent request and preloads an interstitial if an upcoming save could be eligible. It never shows
+     * one: an ad only ever comes from [leaveVisitAtAdSlot], before the navigation it precedes.
      */
     fun onNonArScreenResumed(activity: Activity) {
         // A natural break: retry a consent request that was deferred (AR in front) or failed (offline). No-op once
         // resolved, and for Pro.
         if (adsAllowed && entitlementJob != null) gatherConsent(activity)
-        pendingShowJob?.cancel()
-        if (!visits.consumePending()) {
-            scope.launch { preloadIfUseful() }
-            return
-        }
-        if (!adsAllowed) return
-        pendingShowJob = scope.launch {
-            // The destination is RESUMED once its transition has finished; the AR content leaves
-            // composition in the same or the next frame. Wait for that, but only briefly.
-            val arGone = withTimeoutOrNull(AR_EXIT_WAIT_MS) { arForeground.first { !it } } != null
-            if (!arGone || !activityState.isResumed(activity)) return@launch
-            maybeShowAfterSave(activity, NextAction.BACK) { scope.launch { preloadIfUseful() } }
-        }
-    }
-
-    /** The non-AR screen paused (app switch, next screen): a pending chance is dropped, never deferred. */
-    fun onNonArScreenPaused() {
-        pendingShowJob?.cancel()
-        pendingShowJob = null
+        scope.launch { preloadIfUseful() }
     }
 
     private suspend fun preloadIfUseful() {
@@ -372,8 +369,8 @@ class AdsManager(
      * after the ad closes, or straight away when no ad is shown.
      *
      * Call only from a RESUMED non-AR screen after the user saved something and reached a natural
-     * break (normally through [onNonArScreenResumed]). Never from a camera/AR screen, and never on
-     * a plain exit without a save.
+     * break, **before** navigating away (normally through [leaveVisitAtAdSlot]). Never from a camera/AR screen,
+     * and never on a plain exit without a save.
      */
     fun maybeShowAfterSave(
         activity: Activity,
@@ -382,54 +379,62 @@ class AdsManager(
     ) {
         afterSaveInFlight++
         val release = AtomicBoolean(false)
-        val done: () -> Unit = { if (release.compareAndSet(false, true)) afterSaveInFlight-- }
+        val continued = AtomicBoolean(false)
+        // Exactly once, whatever happens: the busy count is released and the caller's navigation runs.
+        val proceed: () -> Unit = {
+            if (release.compareAndSet(false, true)) afterSaveInFlight--
+            if (continued.compareAndSet(false, true)) onContinue()
+        }
         scope.launch {
-            val screen = if (visits.arInForeground) AdScreen.CAMERA_AR else AdScreen.NON_CAMERA
             val decision = try {
-                policy.decide(nextAction, screen)
+                policy.decide(nextAction, if (visits.arInForeground) AdScreen.CAMERA_AR else AdScreen.NON_CAMERA)
             } catch (e: Exception) {
                 log("Ad counters unreadable: ${e.message}")
                 AdDecision.TOO_SOON
             }
             val ad = interstitial
-            val ready = ad != null && adsAllowed && !isStale() && !showing && _canShowAds.value && activityState.isResumed(activity)
+            // AR is checked again after the (suspending) counter read: an AR screen may have opened meanwhile.
+            val ready = ad != null && adsAllowed && !isStale() && !showing && _canShowAds.value &&
+                !visits.arInForeground && activityState.isResumed(activity)
             if (decision != AdDecision.SHOW || !ready) {
                 if (BuildConfig.DEBUG) log("No interstitial: $decision, ready=$ready")
-                done()
-                onContinue()
+                proceed()
                 return@launch
             }
             interstitial = null
             showing = true
             val finished = AtomicBoolean(false)
-            ad.show(
-                activity,
-                onShown = {
-                    scope.launch {
-                        try {
-                            policy.recordInterstitialShown()
-                        } catch (e: Exception) {
-                            log("Could not record interstitial: ${e.message}")
+            val closed: () -> Unit = {
+                if (finished.compareAndSet(false, true)) {
+                    showing = false
+                    proceed()
+                }
+            }
+            try {
+                ad.show(
+                    activity,
+                    onShown = {
+                        scope.launch {
+                            try {
+                                policy.recordInterstitialShown()
+                            } catch (e: Exception) {
+                                log("Could not record interstitial: ${e.message}")
+                            }
                         }
-                    }
-                },
-                onClosed = {
-                    if (finished.compareAndSet(false, true)) {
-                        showing = false
-                        done()
-                        onContinue()
-                    }
-                },
-            )
-        }.invokeOnCompletion { cause -> if (cause != null) done() } // never leave the review prompt blocked
+                    },
+                    onClosed = closed,
+                )
+            } catch (e: Exception) {
+                // A throwing SDK must not leave the user stuck on the Saved screen.
+                log("Interstitial failed to show: ${e.message}")
+                closed()
+            }
+        }.invokeOnCompletion { cause -> if (cause != null) proceed() } // never leave the user or the review prompt stuck
     }
 
     companion object {
         private const val TAG = "AdsManager"
         private const val MAX_AD_AGE_MS = 55L * 60 * 1000
-
-        /** Longest wait for the AR destination to leave composition once the next screen is RESUMED. */
-        private const val AR_EXIT_WAIT_MS = 1_500L
 
         /**
          * Longest wait for the entitlement to settle before ads follow whatever is known. Above the billing

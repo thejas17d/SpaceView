@@ -1,5 +1,6 @@
 package com.spaceview.app
 
+import android.content.res.Configuration
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -38,5 +39,15 @@ class MainActivity : ComponentActivity() {
         }
         // UMP consent is retried on the next non-AR screen to resume (AdsManager.onNonArScreenResumed), never from
         // onStart: the form must not open over Measure, Scan or Place (SM1-M5 review MINOR 10).
+    }
+
+    /**
+     * `uiMode` is in the manifest's configChanges, so a light/dark switch does not recreate the activity. Compose
+     * follows it (isSystemInDarkTheme), but the status- and navigation-bar icon colours were chosen once in onCreate;
+     * re-apply them from the new configuration (RC2 shell audit item 10). enableEdgeToEdge is safe to call again.
+     */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        enableEdgeToEdge()
     }
 }

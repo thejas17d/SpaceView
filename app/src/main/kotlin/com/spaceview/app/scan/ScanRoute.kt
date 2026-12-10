@@ -48,6 +48,7 @@ import com.spaceview.app.common.InstrumentCard
 import com.spaceview.app.gallery.GalleryFormatter
 import com.spaceview.app.gallery.GalleryImage
 import com.spaceview.app.gallery.GalleryShare
+import com.spaceview.app.gallery.galleryShareText
 import com.spaceview.app.gallery.title
 import com.spaceview.app.measure.ArGate
 import com.spaceview.app.ui.theme.SpaceViewTheme
@@ -246,6 +247,7 @@ private fun SavedScreen(
                     contentDescription = stringResource(R.string.gallery_photo_of, title),
                     modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 280.dp),
                     checkerboard = item.modelKind == com.spaceview.engine.ModelKind.CUTOUT,
+                    aspect = GalleryFormatter.pictureAspect(item),
                 )
                 Text(title, style = MaterialTheme.typography.titleMedium)
                 val dims = GalleryFormatter.shareDims(item, units)
@@ -262,8 +264,9 @@ private fun SavedScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (item != null) {
                     val title = item.title()
-                    val shareText = stringResource(R.string.gallery_share_text, title, GalleryFormatter.shareDims(item, units)) +
-                        (GalleryFormatter.diagonalShort(item, units)?.let { " · " + stringResource(R.string.gallery_diagonal_short, it) } ?: "")
+                    // 2026-12-01 audit items 5 and 6: the gallery's own share text (frame diagonal; no "measured" claim
+                    // once every size is typed).
+                    val shareText = galleryShareText(item, units, title)
                     val chooserTitle = stringResource(R.string.gallery_share)
                     OutlinedButton(
                         onClick = {

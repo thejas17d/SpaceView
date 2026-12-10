@@ -185,8 +185,7 @@ private fun ItemContent(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val title = item.title()
-    val shareText = stringResource(R.string.gallery_share_text, title, state.shareDims) +
-        (GalleryFormatter.diagonalShort(item, state.units)?.let { " · " + stringResource(R.string.gallery_diagonal_short, it) } ?: "")
+    val shareText = galleryShareText(item, state.units, title)
     val chooserTitle = stringResource(R.string.gallery_share)
     Column(
         Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
@@ -198,6 +197,7 @@ private fun ItemContent(
             contentDescription = stringResource(R.string.gallery_photo_of, title),
             modifier = Modifier.fillMaxWidth().heightIn(min = 160.dp, max = 360.dp),
             checkerboard = item.modelKind == ModelKind.CUTOUT,
+            aspect = GalleryFormatter.pictureAspect(item),
         )
         SpecBlock(state, item)
         Button(
@@ -257,7 +257,7 @@ private fun SpecBlock(state: GalleryItemUiState, item: GalleryItem) {
                                 DimensionRow.Which.WIDTH -> R.string.gallery_width
                                 DimensionRow.Which.HEIGHT -> R.string.gallery_height
                                 DimensionRow.Which.DEPTH -> R.string.gallery_depth
-                                DimensionRow.Which.DIAGONAL -> R.string.gallery_diagonal
+                                DimensionRow.Which.DIAGONAL -> diagonalLabelRes(item.kind)
                             },
                         ),
                         style = SpaceViewTheme.typography.caption,

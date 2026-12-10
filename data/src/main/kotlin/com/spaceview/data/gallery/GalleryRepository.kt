@@ -156,6 +156,11 @@ class GalleryRepository(
      * `SpaceViewCutout` on debuggable builds only; never any image data.
      */
     private val log: (String) -> Unit = {},
+    /**
+     * Save token → saved row (2026-12-01 audit item 9): written inside the save's transaction, so a scan flow that the
+     * system killed mid-save can find its row ([findSavedId]) instead of offering Save again (a duplicate item).
+     */
+    private val saveTokens: SaveTokenStore = SaveTokenStore.None,
 ) {
     private val layout = StorageLayout(filesDir)
     private val writeLock = Mutex()
@@ -200,8 +205,11 @@ class GalleryRepository(
      *
      * Cancellation is honoured until the files are about to be committed; from then on the save completes (so a
      * row never loses its files half-way), and a cancelled caller simply does not receive the id.
+     *
+     * [saveToken] (2026-12-01 audit item 9): recorded with the new id inside the same transaction, before it commits,
+     * so after a process death [findSavedId] tells whether this save reached the database.
      */
-    suspend fun save(draft: ScanDraft): Long {
+    suspend fun save(draft: ScanDraft, saveToken: String? = null): Long {
         val w = normalised(draft.width)
         val h = normalised(draft.height)
         val d = normalised(draft.depth)
@@ -222,7 +230,7 @@ class GalleryRepository(
             encoded.budget,
         )
         val t1 = System.nanoTime()
-        val id = commitLocked(staged) { now ->
+        val id = commitLocked(staged, saveToken) { now ->
             baseRow(draft.kind, w, h, d, draft.quality, draft.calibrated, draft.calibrationFactor, draft.deviceTier, draft.arcoreVersion, draft.label, now)
                 .copy(modelKind = modelKind.name, captureMethod = draft.captureMethod?.name)
         }
@@ -272,14 +280,14 @@ class GalleryRepository(
     )
 
     /** Cancellation is honoured until the files are about to be committed; from then on the save completes. */
-    private suspend fun commitLocked(staged: Staged, row: (now: Long) -> GalleryItemEntity): Long = withContext(io) {
+    private suspend fun commitLocked(staged: Staged, saveToken: String?, row: (now: Long) -> GalleryItemEntity): Long = withContext(io) {
         writeLock.withLock {
             currentCoroutineContext().ensureActive()
-            withContext(NonCancellable) { commit(staged, row) }
+            withContext(NonCancellable) { commit(staged, saveToken, row) }
         }
     }
 
-    private suspend fun commit(staged: Staged, row: (now: Long) -> GalleryItemEntity): Long {
+    private suspend fun commit(staged: Staged, saveToken: String?, row: (now: Long) -> GalleryItemEntity): Long {
         val galleryDir = layout.galleryDir
         if (!galleryDir.isDirectory && !galleryDir.mkdirs()) throw IOException("Cannot create $galleryDir")
         val stage = File(galleryDir, STAGING_PREFIX + UUID.randomUUID())
@@ -309,6 +317,10 @@ class GalleryRepository(
                     thumbnailPath = if (staged.thumbnail != null) relative(id, THUMB) else null,
                     totalBytes = bytes,
                 )
+                // Audit item 9: before the row commits, so a committed row always has its token. A token whose
+                // transaction then rolls back points at no row (or at a row with another createdAt): findSavedId
+                // ignores it. Never fails the save.
+                if (saveToken != null) runCatching { saveTokens.put(saveToken, id, now) }
                 id
             }
         } catch (e: Throwable) {
@@ -345,8 +357,8 @@ class GalleryRepository(
                     val w = widthM?.let { Dimension.typed(it) } ?: item.width
                     val h = heightM?.let { Dimension.typed(it) } ?: item.height
                     val d = depthM?.let { Dimension.typed(it) } ?: item.depth
-                    val measured = measuredQuality(w, h, d)
-                    val quality = if (measured == null) item.quality else Quality.worst(item.quality, measured)
+                    // The scan Review uses the same rule (qualityAfterEdit, 2026-12-01 audit item 3).
+                    val quality = qualityAfterEdit(item.quality, w, h, d) ?: item.quality
                     if (!item.modelKind.regenerable) {
                         return@guarded dao.setDimensions(
                             id,
@@ -421,6 +433,8 @@ class GalleryRepository(
                     layout.galleryDir, shareDir(), File(cacheDir ?: File(filesDir, ".cache"), PLACE_DIR),
                     cacheDir?.let { File(it, SCAN_REVIEW_DIR) },
                 )
+                // The save tokens hold only ids and times, but they belong to the deleted items (audit item 9).
+                runCatching { saveTokens.clear() }
                 // deleteRecursively() is true when the directory is gone afterwards (also when it never existed).
                 dirs.map { it.deleteRecursively() }.all { it }
             }
@@ -431,6 +445,10 @@ class GalleryRepository(
      * A copy of the item's front photo for the share sheet: `<cacheDir>/share/<id>-<updatedAt>/<fileName>`, so a
      * receiver that reads lazily keeps a stable file while the item is edited, and a later share never overwrites
      * it. Copies older than a day are pruned; [delete] removes the item's copies. Null without a photo or on error.
+     *
+     * A cutout's picture (`cutout.webp`, transparent background) is shared as an opaque JPEG flattened on white
+     * (2026-12-01 audit item 11: many receivers show WebP alpha as black); the returned file then ends in `.jpg`
+     * whatever [fileName] says. The WebP itself stays for in-app use.
      */
     suspend fun shareCopy(id: Long, fileName: String): File? = withContext(io) {
         guardedOrNull {
@@ -442,10 +460,48 @@ class GalleryRepository(
             base.listFiles()?.forEach { if (now - it.lastModified() > SHARE_TTL_MS) it.deleteRecursively() }
             val dir = File(base, "$id-${item.updatedAt}")
             if (!dir.isDirectory && !dir.mkdirs()) return@guardedOrNull null
-            val out = File(dir, fileName)
-            if (!out.isFile || out.length() != photo.length()) photo.copyTo(out, overwrite = true)
+            val out: File
+            if (photo.name.endsWith(".webp", ignoreCase = true)) {
+                out = File(dir, jpegName(fileName))
+                if (!out.isFile || out.length() == 0L) {
+                    val jpeg = withContext(cpu) { flattenedJpeg(photo.readBytes()) } ?: return@guardedOrNull null
+                    writeAtomic(out, jpeg)
+                }
+            } else {
+                out = File(dir, fileName)
+                if (!out.isFile || out.length() != photo.length()) photo.copyTo(out, overwrite = true)
+            }
             dir.setLastModified(now) // after the copy, which may touch the directory's time
             out
+        }
+    }
+
+    /** [encoded] (a cutout's WebP) as a JPEG composited on white; null when undecodable. */
+    private fun flattenedJpeg(encoded: ByteArray): ByteArray? {
+        val decoded = codec.decode(encoded, FRONT_LONG_SIDES.first()) ?: return null
+        try {
+            val pixels = decoded.pixels()
+            if (pixels.isOpaque) return decoded.jpeg(SHARE_JPEG_QUALITY)
+            val flat = codec.fromPixels(CutoutPixels.flattenOnto(pixels, SHARE_BACKGROUND))
+            try {
+                return flat.jpeg(SHARE_JPEG_QUALITY)
+            } finally {
+                flat.release()
+            }
+        } finally {
+            decoded.release()
+        }
+    }
+
+    /**
+     * The id saved under [token] by [save] (2026-12-01 audit item 9), or null when that save never committed (or the
+     * gallery can't be read). The row must still exist and carry the token's createdAt, so a token left by a rolled-back
+     * insert can never point at a later row that reused its id. Never throws except [CancellationException].
+     */
+    suspend fun findSavedId(token: String): Long? = withContext(io) {
+        guardedOrNull {
+            val ref = saveTokens.get(token) ?: return@guardedOrNull null
+            dao.get(ref.id)?.takeIf { it.createdAt == ref.createdAt }?.id
         }
     }
 
@@ -778,12 +834,21 @@ class GalleryRepository(
         val decoded = photo?.let { codec.decode(it, FRONT_LONG_SIDES.first()) } ?: return plain()
         try {
             val pixels = decoded.pixels()
-            if (!pixels.isOpaque) {
+            // An opaque rebuild of a transparent picture is flattened onto the panel colour first, never encoded with its
+            // removed pixels (they would turn black: a black W × H panel).
+            val opaque = if (!pixels.isOpaque) {
                 transparentTexture(w, h, name, pixels, MAX_CUTOUT_BYTES - otherBytes, HashMap())?.let { return it.second }
+                codec.fromPixels(CutoutPixels.flattenOnto(pixels, FRONT_COLOR))
+            } else {
+                decoded
             }
-            for (q in FRONT_QUALITIES) {
-                val glb = GlbWriter.writeCutout(w.meters, h.meters, decoded.jpeg(q), name = name)
-                if (glb.size + otherBytes <= MAX_SCAN_BYTES) return glb
+            try {
+                for (q in FRONT_QUALITIES) {
+                    val glb = GlbWriter.writeCutout(w.meters, h.meters, opaque.jpeg(q), name = name)
+                    if (glb.size + otherBytes <= MAX_SCAN_BYTES) return glb
+                }
+            } finally {
+                if (opaque !== decoded) opaque.release()
             }
         } finally {
             decoded.release()
@@ -894,7 +959,9 @@ class GalleryRepository(
             height = Dimension(heightMeters, heightBound95, enumOr(heightSource, DimensionSource.PRESET)),
             depth = Dimension(depthMeters, depthBound95, enumOr(depthSource, DimensionSource.PRESET)),
             quality = enumOr(quality, Quality.ROUGH),
-            calibrated = calibrated,
+            // 2026-12-01 audit item 6: "Calibrated" describes measured values; once every side is typed or preset
+            // nothing calibrated is left, so the item no longer claims it (read-side: no schema or DAO change).
+            calibrated = calibrated && listOf(widthSource, heightSource, depthSource).any { it == DimensionSource.MEASURED.name },
             deviceTier = enumOr(deviceTier, DeviceTier.NO_DEPTH),
             arcoreVersion = arcoreVersion,
             label = label,
@@ -1072,6 +1139,30 @@ class GalleryRepository(
             return if (q.isEmpty()) null else Quality.worst(*q.toTypedArray())
         }
 
+        /**
+         * The badge once some sides were typed (2026-12-01 audit item 3; one rule for the scan Review and the gallery's
+         * edit): the worse of the badge the measurement had ([original], which includes checks no single side shows, such
+         * as the corner geometry) and the badge of the sides still measured. An edit can only keep or lower the badge,
+         * never raise it. Null when no side is measured any more (no badge is shown then).
+         */
+        fun qualityAfterEdit(original: Quality, vararg dims: Dimension): Quality? {
+            val measured = measuredQuality(*dims) ?: return null
+            return Quality.worst(original, measured)
+        }
+
+        /** [fileName] with a `.jpg` extension (a cutout's share copy is a flattened JPEG, audit item 11). */
+        internal fun jpegName(fileName: String): String {
+            val dot = fileName.lastIndexOf('.')
+            val stem = if (dot > 0) fileName.substring(0, dot) else fileName
+            return "$stem.jpg"
+        }
+
+        /** Background a transparent cutout is flattened onto for sharing (white, audit item 11). */
+        private const val SHARE_BACKGROUND = 0xFFFFFF
+
+        /** JPEG quality of a flattened share copy (a one-off file in the cache: no size budget). */
+        private const val SHARE_JPEG_QUALITY = 90
+
         private fun cleanLabel(label: String?): String? = label?.trim()?.takeIf { it.isNotEmpty() }?.take(MAX_LABEL)
 
         private fun relative(id: Long, file: String) = "gallery/$id/$file"
@@ -1130,12 +1221,13 @@ class GalleryRepository(
                 } else {
                     {}
                 },
+                saveTokens = PrefsSaveTokenStore.create(app),
             )
         }
     }
 }
 
-/** Room-backed [GalleryTransactions]. */
-private class RoomGalleryTransactions(private val db: SpaceViewDatabase) : GalleryTransactions {
+/** Room-backed [GalleryTransactions] (also History's insert + trim, 2026-12-01 audit item 12). */
+internal class RoomGalleryTransactions(private val db: SpaceViewDatabase) : GalleryTransactions {
     override suspend fun <R> run(block: suspend () -> R): R = db.withTransaction { block() }
 }

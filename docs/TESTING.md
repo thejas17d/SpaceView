@@ -530,7 +530,7 @@ Phone: **Google Pixel 10a**, debug or release. Use a picture frame on a wall and
 ## 25. PLAN v3.1 W10 + W9 (Builder A): close range, smart hands-free rectangles (`docs/PLAN-v3.1-precision.md`)
 
 1. **Range guide:** Rectangle mode with hands-free at 0.20 m is never measured (no outline lock either). With an A4 menu, 0.20 m refuses, 0.30 m gives the "move back" hint, and 0.5 m gives no hint. In Rectangle mode, "Step back…" appears once the corners leave the screen.
-2. **Warm-up:** on a fresh Measure, the first point is refused until the phone has travelled about 20 cm in total (side to side counts) and turned about 10°. Holding the phone still never completes it, however long you wait (RC v16: tracking jitter no longer counts as travel). Record how long a normal sweep takes.
+2. **Warm-up:** on a fresh Measure, the sweep is done once the phone has travelled about 20 cm in total (side to side counts) and turned about 10°. Holding the phone still never completes it, however long you wait (RC v16: tracking jitter no longer counts as travel). Until then hands-free drops and the rectangle finder wait; a tapped "+" point is placed but provisional (see §27). Record how long a normal sweep takes.
 3. **Blur:** sliding the phone at 0.3 m holds the stability ring. After a refocus (tap the object, then a far object), the frames are not averaged.
 4. **Padded menu on a table at 0.4–0.6 m:** a menu about 1 cm thick or more is measured on its own surface; a thinner one (5 mm) is measured on the table plane under it (a 1–2 % bias). Either way W is inside its ±.
 5. **Hands-free rectangle:**
@@ -566,6 +566,29 @@ Run these on a depth phone and, if you have one, on a phone without depth. With 
 6. **Fallback hint:** in Rectangle mode, hands-free, aim at a blank wall with no rectangle. After about 6 s the hint changes to "No rectangle found. Aim at each corner in turn and hold still." and the dwell drops corners again. Then aim at a rectangle: it can still lock. Check the Hindi wording too.
 7. **Adjust corners on a high-resolution still:** drag a corner by hand. The ± after Done is the same or slightly larger than before this round, never smaller.
 8. **Performance:** with hands-free rectangles on, Measure stays at 30 fps on a depth phone. The finder now reads the whole depth image at each detection, thinned to 160 × 120 samples on phones with larger depth images, and the per-detection time in the log stays within target (≤ 30 ms).
+
+## 27. The "+" button and Place in room (2026-12-01 accuracy round)
+
+**The "+" button (Measure and Scan):**
+1. **The first tap works:** open Measure and, without sweeping the phone first, aim at a table corner and tap "+".
+   - The point is placed at once (after the short "hold steady" ring), not refused.
+   - The hint says "Move your phone slowly side to side to confirm the size."
+2. **Provisional, then confirmed:** place the second point, still without sweeping. The result shows a wide ± and a Rough/Fair badge. Now move the phone side to side about 20 cm: within a few seconds the ± narrows and the hint goes. Compare W with a tape: it must be inside the final ±. Record the ± before and after.
+3. **Where you tap is where it goes:** aim at a corner, tap "+", then immediately swing the crosshair 10 cm away. Either the point lands on the corner you tapped, or nothing is placed with "Hold the phone steady…". It is never placed where you swung to.
+4. **Calibration:** in Settings → Recalibrate, "+" stays greyed until you have swept the phone. Calibration never uses an unsettled scale.
+5. **Tune:** note whether points tapped before the sweep end up as accurate as later ones. If they do, the residual 1 % (`TapRules.WARMUP_RESIDUAL_SCALE_SIGMA_REL`) can be lowered.
+
+**Place in room:**
+6. **On the floor:** place a box cutout on a shiny tile floor and on a rug. Its bottom edge sits exactly on the floor (no gap, not sunk); look from low down at the edge.
+7. **Not the floor:** with Floor chosen, aim at a table top. Nothing is previewed and the hint says "That isn't the floor…". Choose Table: it sits on the table.
+8. **On a wall:** hang a frame on a textured wall where a wall plane is found: flush along its whole width (check both ends from the side). On a plain white wall the hint says it can't tell the wall's angle and offers the wall–floor line; use it and check the frame is flush.
+9. **Below the floor:** hang a tall mirror and drag the height slider all the way down. It stops with its bottom edge on the floor.
+10. **Size chip:** the top chip shows the item's W × H and its ± (with "~" for an edited or preset side), the same numbers as in the Gallery.
+11. **Fit check:** a portrait frame and a 50 cm gap gives Fits. Rotate it to landscape: it changes to Too big (or Tight) at once.
+    - Measure a space rectangle on the wall, then switch to Floor: "measured on another surface", with no verdict.
+    - A TV (preset depth) on a floor space never says Fits, and the card says the depth isn't measured.
+12. **Walk round it:** walk behind a standing box cutout. The back is a dark silhouette, not a mirrored photo.
+13. **Old items:** open an item saved before this build in Place. It still appears at its size; regenerated pictures are never black panels.
 
 ## Values to tune from results
 Aim error 2 px, motion gates, RANSAC limits, Good/Fair/Rough thresholds, device-tier ± floors (1 cm / 5 mm), calibration acceptance.

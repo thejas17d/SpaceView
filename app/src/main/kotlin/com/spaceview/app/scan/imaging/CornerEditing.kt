@@ -65,7 +65,10 @@ class QuarterTurns(val turns: Int, val sensorWidth: Int, val sensorHeight: Int) 
     }
 }
 
-/** Where a snapped corner landed (photo pixels, centre-at-integer like `GrayImage`) and how sure that is. */
+/**
+ * Where a snapped corner landed (photo pixels) and how sure that is. From [CornerSnap.snap]: centre-at-integer like
+ * `GrayImage`; from [CornerSnap.snapContinuous]: the camera's continuous frame (centres at i + 0.5).
+ */
 class SnappedCorner(val u: Float, val v: Float, val sigmaPx: Double, val subPixel: Boolean)
 
 /**
@@ -102,6 +105,20 @@ class CornerSnap(private val width: Int, private val height: Int, private val lu
             return SnappedCorner(refined.point.x.toFloat(), refined.point.y.toFloat(), max(MIN_SIGMA_PX, refined.sigmaPx), subPixel = true)
         }
         return shiTomasi(u, v, radius)
+    }
+
+    /**
+     * [snap] for corners in the **continuous** pixel frame of the capture camera (pixel (i, j) covers [i, i + 1), its
+     * centre at i + 0.5): the frame of `FaceReprojection.project` / `Ray.fromPixel`, `RectifyMath` and the editor's
+     * other corners. [snap] itself works in [GrayImage]'s centre-at-integer frame, so a snapped corner used as is sat
+     * half a pixel up-left of where it belongs, next to corners that did not move (2026-12-01 audit item 13); with the
+     * camera 1.5 m away and f = 500 px that is 1.5 mm on that edge (0.75 mm on W or H, each the mean of two edges). The
+     * shift is applied here, at the boundary, both ways.
+     */
+    fun snapContinuous(u: Float, v: Float, prev: Pair<Float, Float>, next: Pair<Float, Float>, radius: Int = SNAP_RADIUS_PX): SnappedCorner? {
+        fun toIndex(p: Pair<Float, Float>) = (p.first - HALF_PX) to (p.second - HALF_PX)
+        val s = snap(u - HALF_PX, v - HALF_PX, toIndex(prev), toIndex(next), radius) ?: return null
+        return SnappedCorner(s.u + HALF_PX, s.v + HALF_PX, s.sigmaPx, s.subPixel)
     }
 
     /** Fallback: the strongest clear Shi–Tomasi corner within [radius] pixels, or null. */
@@ -145,6 +162,9 @@ class CornerSnap(private val width: Int, private val height: Int, private val lu
 
         /** σ of a Shi–Tomasi fallback snap (whole pixels). */
         const val FALLBACK_SIGMA_PX = 1.0
+
+        /** Continuous pixel frame (centres at i + 0.5) minus [GrayImage]'s centre-at-integer frame ([snapContinuous]). */
+        const val HALF_PX = 0.5f
 
         /**
          * A clear corner: the weaker gradient direction still carries at least this mean squared gradient (grey

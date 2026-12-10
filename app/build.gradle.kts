@@ -1,3 +1,4 @@
+import java.io.File
 import java.security.KeyFactory
 import java.security.interfaces.RSAPublicKey
 import java.security.spec.X509EncodedKeySpec
@@ -61,20 +62,59 @@ config("PRIVACY_POLICY_URL")?.trim()?.let { url ->
     if (!valid) throw GradleException("PRIVACY_POLICY_URL must be an https:// URL, got '$url'")
 }
 
-// Store builds (CI sets REQUIRE_RELEASE_CONFIG=true on version tags) must never ship test ads,
-// a debug signature or a placeholder support address.
-if (config("REQUIRE_RELEASE_CONFIG") == "true") {
-    val missing = buildList {
-        if (!hasRealAds) add("ADMOB_APP_ID / ADMOB_BANNER_ID / ADMOB_INTERSTITIAL_ID")
-        if (config("KEYSTORE_FILE") == null) add("KEYSTORE_BASE64")
-        addAll(missingKeystoreSecrets)
-        if (config("SUPPORT_EMAIL") == null) add("SUPPORT_EMAIL")
-        if (config("PRIVACY_POLICY_URL") == null) add("PRIVACY_POLICY_URL")
-        // Without the Play licence key no purchase can be verified, so Pro could never be granted.
-        if (config("PLAY_LICENSE_KEY") == null) add("PLAY_LICENSE_KEY")
+// Store builds must never ship test ads, a debug signature, a missing support address / policy URL or a missing
+// licence key. What a release build still lacks (empty = a complete store config):
+val releaseConfigMissing: List<String> = buildList {
+    if (!hasRealAds) add("ADMOB_APP_ID / ADMOB_BANNER_ID / ADMOB_INTERSTITIAL_ID")
+    // Google's sample publisher id: test ads passed in as if they were the real ones.
+    if (hasRealAds && releaseAds.values.any { it!!.startsWith("ca-app-pub-3940256099942544") }) {
+        add("real AdMob IDs (Google's test IDs were given)")
     }
-    if (missing.isNotEmpty()) throw GradleException("Release build is missing: ${missing.joinToString(", ")}")
+    if (config("KEYSTORE_FILE") == null) add("KEYSTORE_FILE (CI: KEYSTORE_BASE64)")
+    addAll(missingKeystoreSecrets)
+    if (config("SUPPORT_EMAIL") == null) add("SUPPORT_EMAIL")
+    if (config("PRIVACY_POLICY_URL") == null) add("PRIVACY_POLICY_URL")
+    // Without the Play licence key no purchase can be verified, so Pro could never be granted.
+    if (config("PLAY_LICENSE_KEY") == null) add("PLAY_LICENSE_KEY")
 }
+
+// Version tags (CI sets REQUIRE_RELEASE_CONFIG=true) fail at configuration time, before anything is built, and
+// ALLOW_TEST_RELEASE cannot override it.
+if (config("REQUIRE_RELEASE_CONFIG") == "true" && releaseConfigMissing.isNotEmpty()) {
+    throw GradleException("Release build is missing: ${releaseConfigMissing.joinToString(", ")}")
+}
+
+// RC2 shell audit MAJOR 4: every other release build (assembleRelease, bundleRelease, installRelease, ...) fails
+// too, as the first task of the release variant, unless a test release is asked for explicitly with
+// -PALLOW_TEST_RELEASE=true (or the ALLOW_TEST_RELEASE env var, which CI sets for pull requests and pushes to main).
+// Debug builds and unit tests never run it. Plain values only, so the configuration cache can store the task.
+val allowTestRelease = config("ALLOW_TEST_RELEASE") == "true"
+val verifyReleaseConfig = tasks.register("verifyReleaseConfig") {
+    group = "verification"
+    description = "Fails a release build whose store configuration is incomplete (unless -PALLOW_TEST_RELEASE=true)."
+    val missing = releaseConfigMissing
+    val allowed = allowTestRelease
+    doLast {
+        if (missing.isEmpty()) return@doLast
+        if (!allowed) {
+            throw GradleException(
+                "Release build is missing: ${missing.joinToString(", ")}. Pass -PALLOW_TEST_RELEASE=true for a test " +
+                    "build that must never be uploaded to Play.",
+            )
+        }
+        logger.warn("ALLOW_TEST_RELEASE: building a TEST release (not for Play). Missing: ${missing.joinToString(", ")}")
+    }
+}
+
+/** An NDK is on this machine (GitHub's ubuntu image exports ANDROID_NDK_HOME; a local SDK may have ndk/). */
+val ndkInstalled: Boolean =
+    listOf("ANDROID_NDK_HOME", "ANDROID_NDK_ROOT", "ANDROID_NDK_LATEST_HOME").any { System.getenv(it)?.isNotBlank() == true } ||
+        listOf("ANDROID_HOME", "ANDROID_SDK_ROOT").mapNotNull { System.getenv(it) }.any { File(it, "ndk").isDirectory }
+
+// preReleaseBuild is the first task of every release-variant build; the packaging and lifecycle tasks are hooked as
+// well, so the guard holds even if a future AGP renames the pre-build anchor.
+val releaseGuardedTasks = setOf("preReleaseBuild", "packageRelease", "packageReleaseBundle", "assembleRelease", "bundleRelease")
+tasks.named { it in releaseGuardedTasks }.configureEach { dependsOn(verifyReleaseConfig) }
 
 android {
     namespace = "com.spaceview.app"
@@ -143,6 +183,11 @@ android {
             buildConfigField("boolean", "TEST_ADS", (!hasRealAds).toString())
             // Release always uses Google Play Billing.
             buildConfigField("boolean", "FAKE_BILLING", "false")
+            // Play vitals: native crash / ANR stacks symbolicated from the AAB's symbol tables (ARCore, Filament).
+            // Prebuilt libraries that ship already stripped just contribute nothing (an AGP warning, not an error).
+            // Extracting them needs the NDK's objcopy: only where an NDK is installed (CI's runner image has one;
+            // the 2 GB local toolchain has none and must not download one for this).
+            if (ndkInstalled) ndk { debugSymbolLevel = "SYMBOL_TABLE" }
         }
     }
 

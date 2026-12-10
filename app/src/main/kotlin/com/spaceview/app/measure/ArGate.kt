@@ -4,6 +4,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import android.Manifest
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -34,6 +35,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -53,7 +55,47 @@ import com.spaceview.ar.ArAvailability
 import com.spaceview.ar.ArCoreSupport
 import com.spaceview.ar.InstallOutcome
 
-private enum class GateState { CHECKING, NEED_PERMISSION, PERMISSION_BLOCKED, CHECKING_AR, NEEDS_INSTALL, INSTALLING, DECLINED, UNSUPPORTED, UNKNOWN, READY }
+internal enum class GateState { CHECKING, NEED_PERMISSION, PERMISSION_BLOCKED, CHECKING_AR, NEEDS_INSTALL, INSTALLING, DECLINED, UNSUPPORTED, UNKNOWN, READY }
+
+/**
+ * The gate state to use after a restore (process death, RC2 shell audit item 5). A saved READY must never compose
+ * the AR content when the camera permission was revoked meanwhile (Android kills the process on a revoke): ask again.
+ */
+internal fun restoredGateState(saved: GateState, hasCameraPermission: Boolean): GateState =
+    if (saved == GateState.READY && !hasCameraPermission) GateState.NEED_PERMISSION else saved
+
+/**
+ * What a **denied** camera request means (RC2 shell audit item 9). `shouldShowRequestPermissionRationale` is false
+ * both after a permanent denial and after a request the user merely dismissed (Back, tap outside) without ever
+ * denying, so "false after the result" alone shows "Open settings" far too early. Settings is offered only when:
+ * - the rationale was true before this request and is false now (the user denied again / ticked "don't ask again"),
+ * - or the user has really denied before ([deniedBefore], persisted) and the system now answers without a dialog.
+ * Otherwise (a first dismissal) the normal "Allow camera" card stays.
+ */
+internal fun deniedGateState(rationaleBefore: Boolean, rationaleAfter: Boolean, deniedBefore: Boolean): GateState =
+    if (!rationaleAfter && (rationaleBefore || deniedBefore)) GateState.PERMISSION_BLOCKED else GateState.NEED_PERMISSION
+
+/** True once the user has really denied the camera at least once (the rationale was shown, or due, by the system). */
+internal fun hasDeniedCameraBefore(rationaleBefore: Boolean, rationaleAfter: Boolean, deniedBefore: Boolean): Boolean =
+    deniedBefore || rationaleBefore || rationaleAfter
+
+/**
+ * The persisted "the user has denied the camera before" flag. Device state, not user data: a tiny SharedPreferences
+ * file outside the backed-up `datastore/` folder (so a restore onto another phone cannot bring it back) and untouched
+ * by Delete my data (the permission itself is not reset by that). Clearing app storage resets both together.
+ */
+private object CameraDenials {
+    private const val FILE = "spaceview_camera_permission"
+    private const val KEY_DENIED = "denied_before"
+
+    fun deniedBefore(context: Context): Boolean =
+        runCatching { context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getBoolean(KEY_DENIED, false) }.getOrDefault(false)
+
+    fun markDenied(context: Context) {
+        // apply() writes asynchronously and never throws on a full disk.
+        runCatching { context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean(KEY_DENIED, true).apply() }
+    }
+}
 
 /**
  * Everything that must be true before an AR session is created: camera permission (asked in
@@ -65,18 +107,40 @@ private enum class GateState { CHECKING, NEED_PERMISSION, PERMISSION_BLOCKED, CH
 fun ArGate(onClose: () -> Unit, content: @Composable () -> Unit) {
     val context = LocalContext.current
     val activity = LocalActivity.current
-    var state by rememberSaveable { mutableStateOf(GateState.CHECKING) }
-    var attempt by rememberSaveable { mutableIntStateOf(0) }
-    var installRequested by rememberSaveable { mutableStateOf(false) }
 
     fun hasCamera() = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
 
+    // Restored through restoredGateState: a saved READY with the camera revoked meanwhile starts at NEED_PERMISSION,
+    // so the AR content is never composed before the re-check.
+    var state by rememberSaveable(
+        stateSaver = Saver<GateState, String>(
+            save = { it.name },
+            restore = { name -> restoredGateState(GateState.entries.firstOrNull { it.name == name } ?: GateState.CHECKING, hasCamera()) },
+        ),
+    ) { mutableStateOf(GateState.CHECKING) }
+    var attempt by rememberSaveable { mutableIntStateOf(0) }
+    var installRequested by rememberSaveable { mutableStateOf(false) }
+    // shouldShowRequestPermissionRationale just before the current request (see deniedGateState).
+    var rationaleBeforeRequest by rememberSaveable { mutableStateOf(false) }
+
+    fun rationale(): Boolean =
+        activity != null && ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.CAMERA)
+
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        state = when {
-            granted -> GateState.CHECKING_AR
-            activity != null && !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.CAMERA) -> GateState.PERMISSION_BLOCKED
-            else -> GateState.NEED_PERMISSION
+        state = if (granted) {
+            GateState.CHECKING_AR
+        } else if (activity == null) {
+            GateState.NEED_PERMISSION
+        } else {
+            val after = rationale()
+            val deniedBefore = CameraDenials.deniedBefore(context)
+            if (hasDeniedCameraBefore(rationaleBeforeRequest, after, deniedBefore) && !deniedBefore) CameraDenials.markDenied(context)
+            deniedGateState(rationaleBeforeRequest, after, deniedBefore)
         }
+    }
+    val requestCamera: () -> Unit = {
+        rationaleBeforeRequest = rationale()
+        launcher.launch(Manifest.permission.CAMERA)
     }
 
     // Re-evaluate on every resume: the user may come back from Settings or from the Play Store.
@@ -124,7 +188,7 @@ fun ArGate(onClose: () -> Unit, content: @Composable () -> Unit) {
                 }
                 GateState.NEED_PERMISSION -> GateCard(
                     title = R.string.perm_title, body = R.string.perm_body,
-                    action = R.string.perm_allow, onAction = { launcher.launch(Manifest.permission.CAMERA) },
+                    action = R.string.perm_allow, onAction = requestCamera,
                     onClose = onClose,
                 )
                 GateState.PERMISSION_BLOCKED -> GateCard(

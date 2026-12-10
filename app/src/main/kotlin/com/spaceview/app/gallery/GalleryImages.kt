@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.util.LruCache
+import androidx.annotation.StringRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -25,6 +26,9 @@ import androidx.core.content.FileProvider
 import com.spaceview.app.R
 import com.spaceview.app.common.Checkerboard
 import com.spaceview.app.ui.theme.SpaceViewTheme
+import com.spaceview.data.gallery.GalleryItem
+import com.spaceview.data.gallery.ObjectKind
+import com.spaceview.engine.UnitPreference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -56,6 +60,9 @@ private fun decodeFile(file: File, maxPx: Int): ImageBitmap? = runCatching {
  * A gallery image loaded off the main thread; shows a hairline placeholder ("No photo" when [file] is null or
  * unreadable). [version] (the item's updatedAt) invalidates the cache after an edit. [checkerboard]: a cutout (PLAN v3
  * W2) is drawn on the transparency checkerboard, exactly behind the picture, so a removed background shows as such.
+ * [aspect]: the item's W:H ([GalleryFormatter.pictureAspect]); with [ContentScale.Fit] the picture is drawn at exactly
+ * that ratio, letterboxed in the slot, as the scan Review draws it and as the model is in the room (2026-12-01 audit
+ * item 4). Null keeps the bitmap's own ratio.
  */
 @Composable
 fun GalleryImage(
@@ -66,6 +73,7 @@ fun GalleryImage(
     maxPx: Int = 1024,
     contentScale: ContentScale = ContentScale.Fit,
     checkerboard: Boolean = false,
+    aspect: Float? = null,
 ) {
     val key = file?.let { "${it.path}#$version#$maxPx" }
     val bitmap by produceState(initialValue = key?.let { GalleryBitmapCache.get(it) }, key) {
@@ -76,9 +84,10 @@ fun GalleryImage(
     }
     Box(modifier.background(MaterialTheme.colorScheme.surfaceContainer), contentAlignment = Alignment.Center) {
         val b = bitmap
-        if (b != null && checkerboard && contentScale == ContentScale.Fit && b.height > 0) {
-            Box(Modifier.aspectRatio(b.width.toFloat() / b.height, matchHeightConstraintsFirst = b.width < b.height)) {
-                Checkerboard(Modifier.matchParentSize())
+        val ratio = aspect?.takeIf { it.isFinite() && it > 0f } ?: if (checkerboard && b != null && b.height > 0) b.width.toFloat() / b.height else null
+        if (b != null && ratio != null && contentScale == ContentScale.Fit) {
+            Box(Modifier.aspectRatio(ratio, matchHeightConstraintsFirst = ratio < 1f)) {
+                if (checkerboard) Checkerboard(Modifier.matchParentSize())
                 Image(b, contentDescription = contentDescription, modifier = Modifier.matchParentSize(), contentScale = ContentScale.FillBounds)
             }
         } else if (b != null) {
@@ -130,13 +139,39 @@ object GalleryShare {
     }
 
     /**
-     * A safe file name for the shared photo: "SpaceView-Cafe-frame.jpg". [photo] gives the extension (a cutout's
-     * picture is a WebP with a transparent background, PLAN v3 W2).
+     * A safe file name for the shared photo: "SpaceView-Cafe-frame.jpg". Always `.jpg`: a cutout's transparent WebP is
+     * shared as a JPEG flattened on white (`GalleryRepository.shareCopy`, 2026-12-01 audit item 11). [photo] is kept
+     * for source compatibility and no longer changes the name.
      */
+    @Suppress("UNUSED_PARAMETER")
     fun fileName(title: String, photo: File? = null): String {
         val slug = title.map { if (it.isLetterOrDigit() && it.code < 128) it else '-' }.joinToString("")
             .replace(Regex("-+"), "-").trim('-').take(40)
-        val ext = if (photo?.extension.equals("webp", ignoreCase = true)) "webp" else "jpg"
-        return if (slug.isEmpty()) "SpaceView.$ext" else "SpaceView-$slug.$ext"
+        return if (slug.isEmpty()) "SpaceView.jpg" else "SpaceView-$slug.jpg"
     }
 }
+
+/**
+ * The share text of a saved item (gallery detail and the scan's Saved screen): "Name: sizes — measured with SpaceView",
+ * plus its diagonal (TVs and frames). Once no side is measured any more it says the sizes are estimates instead of
+ * claiming a measurement (2026-12-01 audit items 5 and 6).
+ */
+@Composable
+fun galleryShareText(item: GalleryItem, units: UnitPreference, title: String): String {
+    val dims = GalleryFormatter.shareDims(item, units)
+    val base = if (GalleryFormatter.claimsMeasured(item)) {
+        stringResource(R.string.gallery_share_text, title, dims)
+    } else {
+        stringResource(R.string.scan_rc2_share_text_estimated, title, dims)
+    }
+    val diagonal = GalleryFormatter.diagonalShort(item, units)?.let { " · " + stringResource(diagonalShortRes(item.kind), it) } ?: ""
+    return base + diagonal
+}
+
+/** "43.0 in outer diagonal (incl. bezel)" for a TV (outlined at its outer edge), "24 in diagonal" for a frame. */
+@StringRes
+fun diagonalShortRes(kind: ObjectKind): Int = if (kind == ObjectKind.TV) R.string.gallery_diagonal_short else R.string.scan_rc2_diagonal_short
+
+/** Label of the diagonal row: a TV's outer diagonal (incl. bezel), a frame's plain diagonal (audit item 5). */
+@StringRes
+fun diagonalLabelRes(kind: ObjectKind): Int = if (kind == ObjectKind.TV) R.string.gallery_diagonal else R.string.scan_rc2_diagonal

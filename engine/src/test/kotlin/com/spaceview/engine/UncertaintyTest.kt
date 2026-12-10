@@ -83,6 +83,29 @@ class UncertaintyTest {
         assertEquals(sqrt(0.002 * 0.002 + DeviceTier.NO_DEPTH.floorLengthSigma * DeviceTier.NO_DEPTH.floorLengthSigma), floored.sigma, 1e-15)
     }
 
+    /**
+     * 2026-12-01: a point tapped before the scale warm-up sweep makes the reading provisional: an extra relative scale σ
+     * in quadrature, calibrated or not, kept through withCalibration; the value itself is unchanged.
+     */
+    @Test fun extraScaleSigmaWidensEveryLengthAndNothingElse() {
+        val base = UncertaintyModel(DeviceTier.NO_DEPTH, absFloor95 = 0.0)
+        val s = DeviceTier.NO_DEPTH.scaleSigmaRel
+        val warm = base.withExtraScaleSigma(0.05)
+        assertEquals(sqrt(s * s + 0.05 * 0.05), warm.effectiveScaleSigmaRel, 1e-12)
+        val plain = base.length(RawLength(1.0, 0.002))
+        val wide = warm.length(RawLength(1.0, 0.002))
+        assertEquals(plain.value, wide.value, 0.0)
+        assertEquals(sqrt(0.002 * 0.002 + s * s + 0.05 * 0.05), wide.sigma, 1e-12)
+        // Calibrated: the calibration's own σ and floor, plus the extra term; kept when the calibration changes.
+        val cal = ScaleCalibration(0.97, 0.97 * 0.002)
+        val calWarm = base.withCalibration(cal).withExtraScaleSigma(0.01)
+        val rel = sqrt(0.002 * 0.002 + 0.003 * 0.003)
+        assertEquals(sqrt(rel * rel + 0.01 * 0.01), calWarm.effectiveScaleSigmaRel, 1e-12)
+        assertEquals(0.01, calWarm.withCalibration(null).extraScaleSigmaRel, 0.0)
+        // 0 is the normal model, exactly.
+        assertEquals(base.effectiveScaleSigmaRel, base.withExtraScaleSigma(0.0).effectiveScaleSigmaRel, 0.0)
+    }
+
     @Test fun calibratedModelUsesCalibrationUncertainty() {
         val cal = ScaleCalibration(0.97, 0.97 * 0.002)
         val model = UncertaintyModel(DeviceTier.NO_DEPTH, absFloor95 = 0.0).withCalibration(cal)

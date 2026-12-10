@@ -26,7 +26,7 @@ class RangeUiTest {
     @Test
     fun readingTextFollowsTheBoundAndTheUnitSetting() {
         val r = RangeReading(Measurement(123.4, 12.2 / Uncertainty.K95), RangeMethod.TWO_SIGHT)
-        assertEquals("120 m ± 13 m", RangeUi.text(r, imperial = false).text)
+        assertEquals("123 m ± 13 m", RangeUi.text(r, imperial = false).text) // value on the ±'s decimal place
         assertTrue(RangeUi.text(r, imperial = true).text.endsWith("ft"))
     }
 

@@ -65,7 +65,16 @@ class ScanOutline(
     val geometryConsistent: Boolean,
     val face: FrontFace,
     val choice: FaceChoice,
-)
+    /**
+     * Extra relative scale σ the outline's W / H / D already include, from a reading taken before the scale warm-up
+     * sweep was done (`TapRules.extraScaleSigma`); 0 normally. A re-measured outline ("Adjust corners") adds it again.
+     */
+    val extraScaleSigmaRel: Double = 0.0,
+) {
+    /** This outline with [rel] recorded as its extra scale σ (the measurements already include it). */
+    fun withExtraScaleSigma(rel: Double) =
+        ScanOutline(shape, width, height, depth, diagonal, quality, calibrated, geometryConsistent, face, choice, rel)
+}
 
 /**
  * Turns a finished scan [Reading] and its committed endpoints into a [ScanOutline], and builds the

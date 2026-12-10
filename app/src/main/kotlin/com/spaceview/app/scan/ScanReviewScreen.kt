@@ -57,6 +57,7 @@ import com.spaceview.app.common.spokenLength
 import com.spaceview.app.common.spokenText
 import com.spaceview.app.common.spokenUnit
 import com.spaceview.app.gallery.GalleryFormatter
+import com.spaceview.app.gallery.diagonalLabelRes
 import com.spaceview.app.pro.GalleryFullCard
 import com.spaceview.app.gallery.labelRes
 import com.spaceview.app.measure.messageRes
@@ -132,20 +133,26 @@ internal fun ScanReviewScreen(
                         Text(stringResource(R.string.scan_depth_note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     values.diagonal?.let { diag ->
-                        val ctx = if (kind == ObjectKind.TV) MeasureContext.TV else ScanDraftBuilder.contextFor(kind)
-                        // A TV is outlined at its outer edge; it is sold by the (smaller) screen diagonal (m10).
-                        val label = if (kind == ObjectKind.TV) R.string.scan_diagonal_outer else R.string.gallery_diagonal
+                        // The gallery's context and label (2026-12-01 audit item 5): a TV is outlined at its outer edge
+                        // and sold by the (smaller) screen diagonal (m10); a frame's is its plain diagonal.
+                        val ctx = GalleryFormatter.diagonalContext(kind)
+                        val label = if (kind == ObjectKind.TV) R.string.scan_diagonal_outer else diagonalLabelRes(kind)
                         DimRow(label, diag, kind, units, edited = false, context = ctx, onEdit = null)
                     }
                     if (!outline.geometryConsistent) {
                         Text(stringResource(R.string.calib_reject_skewed), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
                     }
-                    AccuracyBadge(values.quality)
-                    if (state.edits.isNotEmpty()) {
-                        Text(stringResource(R.string.gallery_badge_measured_only), style = MaterialTheme.typography.bodySmall)
+                    if (values.allEstimated) {
+                        // Audit items 3 and 6, as the gallery: nothing measured is left, so no badge (it would rate nothing).
+                        Text(stringResource(R.string.gallery_edited_by_you), style = MaterialTheme.typography.labelLarge)
+                    } else {
+                        AccuracyBadge(values.quality)
+                        if (state.edits.isNotEmpty()) {
+                            Text(stringResource(R.string.gallery_badge_measured_only), style = MaterialTheme.typography.bodySmall)
+                        }
+                        Text(stringResource(values.quality.hintRes()), style = MaterialTheme.typography.bodySmall)
                     }
-                    Text(stringResource(values.quality.hintRes()), style = MaterialTheme.typography.bodySmall)
-                    ScanDraftBuilder.reviewTip(values.quality, state.tip)?.let { tip ->
+                    ScanDraftBuilder.reviewTip(values.quality, state.tip)?.takeIf { !values.allEstimated }?.let { tip ->
                         Text(
                             "${stringResource(R.string.result_tip_title)}: ${stringResource(tip.messageRes())}",
                             style = MaterialTheme.typography.bodyMedium,
@@ -182,9 +189,9 @@ internal fun ScanReviewScreen(
             if (state.galleryFull) {
                 GalleryFullCard(
                     title = state.label ?: suggested,
-                    dims = listOf(values.width, values.height, values.depth).map { d ->
-                        Units.formatForContext(Measurement(d.meters, if (d.isEstimate) 0.0 else d.bound95 / Uncertainty.K95), ScanDraftBuilder.contextFor(kind), units).primary.text
-                    },
+                    // 2026-12-01 audit item 2: the gallery's own compact line ("~" on preset and typed sides, the
+                    // largest measured ± once). One element: the card joins its list with " × ".
+                    dims = listOf(ScanDraftBuilder.compactText(kind, values, units)),
                     onUpgrade = onUpgrade,
                     onDiscard = onDiscard,
                 )
@@ -224,9 +231,10 @@ private fun PhotoBlock(state: ScanUiState, title: String, onUndoCutout: (Boolean
     val photo = state.photo
     when {
         photo != null -> {
-            val aspect = state.values?.let { v -> (v.width.meters / v.height.meters).toFloat() }
-                ?.takeIf { it.isFinite() && it > 0f }?.coerceIn(0.2f, 5f)
-                ?: (photo.width.toFloat() / photo.height)
+            // 2026-12-01 audit item 4: the item's W:H, as the gallery draws it and as the model is in the room; no
+            // clamp (the box letterboxes any ratio within the 280 dp slot).
+            val aspect = state.values?.let { v -> GalleryFormatter.pictureAspect(v.width, v.height) }
+                ?: (photo.width.toFloat() / photo.height.coerceAtLeast(1))
             Box(Modifier.fillMaxWidth().heightIn(max = 280.dp), contentAlignment = Alignment.Center) {
                 Box(Modifier.aspectRatio(aspect, matchHeightConstraintsFirst = aspect < 1f)) {
                     Checkerboard(Modifier.matchParentSize())
@@ -242,7 +250,8 @@ private fun PhotoBlock(state: ScanUiState, title: String, onUndoCutout: (Boolean
         }
         state.photoBusy -> Text(stringResource(R.string.scan_photo_preparing), style = MaterialTheme.typography.bodyMedium)
         state.photoFailed -> Text(stringResource(R.string.scan_photo_failed), style = MaterialTheme.typography.bodyMedium)
-        state.restored -> Text(stringResource(R.string.scan_photo_lost), style = MaterialTheme.typography.bodyMedium)
+        // Audit item 7: only when a photo existed (after "Skip photo" nothing was lost: "No photo").
+        state.photoLost -> Text(stringResource(R.string.scan_photo_lost), style = MaterialTheme.typography.bodyMedium)
         else -> Text(stringResource(R.string.gallery_no_photo), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
@@ -364,7 +373,11 @@ private fun EditDialog(
     onSet: (Double?) -> Unit,
 ) {
     var unit by remember { mutableStateOf(GalleryFormatter.editUnit(kind, units)) }
-    var text by remember { mutableStateOf(GalleryFormatter.editText(current.meters, unit)) }
+    // 2026-12-01 audit item 1, as the gallery's dialog: null while untouched (the field then shows the current value in
+    // the chosen unit), so Save on an untouched or re-typed value changes nothing instead of turning a measured
+    // value into a typed estimate.
+    var typed by remember { mutableStateOf<String?>(null) }
+    val text = typed ?: GalleryFormatter.editText(current.meters, unit)
     val parsed = ScanDraftBuilder.parseEdit(text, unit)
     val name = stringResource(
         when (dim) {
@@ -381,7 +394,7 @@ private fun EditDialog(
                 Text(stringResource(R.string.gallery_edit_hint), style = MaterialTheme.typography.bodySmall)
                 OutlinedTextField(
                     value = text,
-                    onValueChange = { text = it.take(16) },
+                    onValueChange = { typed = it.take(16) },
                     // M5 a11y: the field says what it edits (and the unit, in words).
                     label = { Text(stringResource(R.string.smart_a11y_edit_field, name, spokenUnit(unit.symbol))) },
                     singleLine = true,
@@ -404,10 +417,10 @@ private fun EditDialog(
                             modifier = Modifier.semantics { contentDescription = unitName },
                             selected = u == unit,
                             onClick = {
-                                // Convert what is typed so switching units never changes the length.
-                                val m = ScanDraftBuilder.parseEdit(text, unit)
+                                // Convert what is typed so switching units never changes the length; an untouched
+                                // field just follows the unit (it still shows the current value, not an edit).
+                                if (u != unit) typed = GalleryFormatter.convertTyped(listOf(typed), unit, u).single()
                                 unit = u
-                                if (m != null) text = GalleryFormatter.editText(m, u)
                             },
                             // The chip is read as "centimetres" / "inches", never "c m" / "in".
                             label = { Text(u.symbol, modifier = Modifier.clearAndSetSemantics { }) },
@@ -417,7 +430,15 @@ private fun EditDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { parsed?.let { onSet(it) } }, enabled = parsed != null) { Text(stringResource(R.string.gallery_save)) }
+            TextButton(
+                onClick = {
+                    // Audit item 1: null = nothing really typed (Save is disabled while the text is invalid): close
+                    // without creating an edit.
+                    val edited = reviewEditValue(typed, current, unit)
+                    if (edited != null) onSet(edited) else onDismiss()
+                },
+                enabled = parsed != null,
+            ) { Text(stringResource(R.string.gallery_save)) }
         },
         dismissButton = {
             Row {
@@ -427,6 +448,14 @@ private fun EditDialog(
         },
     )
 }
+
+/**
+ * The edit the Review's dialog makes on Save (2026-12-01 audit item 1): null when the field was never typed in
+ * ([typed] null) or still holds [current]'s pre-filled text in [unit] (then nothing changes: a measured value stays
+ * measured, with its ±); otherwise the typed metres ([GalleryFormatter.editedValue], the gallery dialog's rule).
+ */
+internal fun reviewEditValue(typed: String?, current: Dimension, unit: GalleryFormatter.EditUnit): Double? =
+    GalleryFormatter.editedValue(typed, current.meters, unit)
 
 /** M5 a11y: an error or status line that TalkBack reads when it appears. */
 private fun Modifier.announced(): Modifier = semantics { liveRegion = LiveRegionMode.Polite }

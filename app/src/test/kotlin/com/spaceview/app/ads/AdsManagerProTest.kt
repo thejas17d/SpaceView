@@ -201,19 +201,20 @@ class AdsManagerProTest {
     }
 
     @Test
-    fun `becoming Pro drops a pending after-save chance`() = runTest {
+    fun `becoming Pro before Done - no ad at the Saved screen, the navigation still runs`() = runTest {
         entitlement.value = Entitlement.Free
         val ads = manager()
         ads.start(activity)
         advanceUntilIdle()
         ads.onMeasureEntered("visit")
         ads.recordCompletedScan()
-        ads.onMeasureLeaving("visit")
         entitlement.value = pro
         advanceUntilIdle()
-        ads.onNonArScreenResumed(activity)
+        var navigated = false
+        ads.leaveVisitAtAdSlot(activity, "visit", NextAction.DONE) { navigated = true }
         advanceUntilIdle()
         assertEquals(0, sdk.shown)
+        assertTrue(navigated)
     }
 
     @Test

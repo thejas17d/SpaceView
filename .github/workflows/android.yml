@@ -99,6 +99,9 @@ jobs:
           VERSION_CODE: ${{ github.run_number }}
           VERSION_NAME: 0.1.${{ github.run_number }}
           REQUIRE_RELEASE_CONFIG: ${{ startsWith(github.ref, 'refs/tags/v') }}
+          # Pull requests and pushes to main build a TEST release (test ads / debug key / no licence key when the
+          # secrets are absent), which app/build.gradle.kts refuses unless asked for explicitly. Never on tags.
+          ALLOW_TEST_RELEASE: ${{ !startsWith(github.ref, 'refs/tags/v') }}
         run: |
           if [ -z "$ADMOB_APP_ID" ]; then echo "::warning::AdMob secrets not set: the release build uses Google test ads."; fi
           if [ -z "$PLAY_LICENSE_KEY" ]; then echo "::warning::PLAY_LICENSE_KEY not set: this release build refuses all purchases (Pro can't be bought)."; fi

@@ -144,6 +144,34 @@ class CloseRangeTest {
     }
 
     @Test
+    fun aTapPlacesThePointWhereItWasTapped() {
+        // 2026-12-01: the placed estimate must be the tapped spot: within max(5 mm, 1 % of range).
+        assertEquals(0.005, TapRules.spotTolerance(0.3), 0.0)
+        assertEquals(0.02, TapRules.spotTolerance(2.0), 1e-12)
+        assertEquals(0.005, TapRules.spotTolerance(Double.NaN), 0.0)
+        val tapped = Vec3(0.2, 0.9, -1.0)
+        assertTrue(TapRules.onSpot(tapped, Vec3(0.204, 0.9, -1.0), 1.0)) // 4 mm away at 1 m: the same spot
+        assertFalse(TapRules.onSpot(tapped, Vec3(0.25, 0.9, -1.0), 1.0)) // 5 cm away: the crosshair drifted
+        // No surface at the moment of the tap: the first surface point that appears is accepted.
+        assertTrue(TapRules.onSpot(null, Vec3(5.0, 0.0, 0.0), 1.0))
+    }
+
+    @Test
+    fun aTapBeforeTheWarmUpIsProvisionalNotRefused() {
+        // While the sweep is not done every reading carries the warm-up σ; afterwards only readings with an early point
+        // keep a residual one; otherwise nothing is added.
+        assertEquals(TapRules.WARMUP_SCALE_SIGMA_REL, TapRules.extraScaleSigma(warming = true, anyBeforeWarmUp = true), 0.0)
+        assertEquals(TapRules.WARMUP_SCALE_SIGMA_REL, TapRules.extraScaleSigma(warming = true, anyBeforeWarmUp = false), 0.0)
+        assertEquals(TapRules.WARMUP_RESIDUAL_SCALE_SIGMA_REL, TapRules.extraScaleSigma(warming = false, anyBeforeWarmUp = true), 0.0)
+        assertEquals(0.0, TapRules.extraScaleSigma(warming = false, anyBeforeWarmUp = false), 0.0)
+        assertTrue(TapRules.WARMUP_SCALE_SIGMA_REL > TapRules.WARMUP_RESIDUAL_SCALE_SIGMA_REL)
+        // A provisional 1 m reading's ±95 covers a 5 % scale error at least once: honest, never confidently wrong.
+        val model = com.spaceview.engine.UncertaintyModel(com.spaceview.engine.DeviceTier.DEPTH)
+        val provisional = model.withExtraScaleSigma(TapRules.WARMUP_SCALE_SIGMA_REL).length(com.spaceview.engine.RawLength(1.0, 0.002))
+        assertTrue("±95 ${provisional.bound95}", provisional.bound95 >= 0.05)
+    }
+
+    @Test
     fun aSnappedNormalCarriesTheTiltTheSnapRemoved() {
         // RC review m3: a picture leaning 5° on its wire; its depth normal is snapped to the vertical wall's.
         val floor = Math.toRadians(1.0)

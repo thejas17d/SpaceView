@@ -1,6 +1,7 @@
 package com.spaceview.app.nav
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -21,6 +23,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.spaceview.app.ads.AdsManager
 import com.spaceview.app.ads.ArScreenAdGuard
+import com.spaceview.app.ads.NextAction
 import com.spaceview.app.ads.NonArScreenAdEffect
 import com.spaceview.app.appContainer
 import com.spaceview.app.gallery.GalleryItemScreen
@@ -35,8 +38,10 @@ import com.spaceview.app.history.HistoryViewModel
 import com.spaceview.app.measure.MeasureRoute
 import com.spaceview.app.measure.MeasureViewModel
 import com.spaceview.app.onboarding.OnboardingScreen
+import com.spaceview.app.place.PlaceDestination
 import com.spaceview.app.place.openPlace
 import com.spaceview.app.place.placeDestination
+import com.spaceview.app.pro.PaywallDestination
 import com.spaceview.app.pro.openPaywall
 import com.spaceview.app.pro.paywallDestination
 import com.spaceview.app.scan.GalleryScanStore
@@ -99,11 +104,11 @@ fun AppNavHost(navController: NavHostController = rememberNavController()) {
     var scanCheck by remember { mutableStateOf<Job?>(null) }
     // N2: the check may wait up to ~6 s at cold start (entitlement settle); Home shows "Checking…" meanwhile.
     var scanChecking by remember { mutableStateOf(false) }
-    val startScan: () -> Unit = {
-        if (scanCheck?.isActive != true) {
+    val startScan: (NavBackStackEntry) -> Unit = { origin ->
+        // RC2 MAJOR 3: only from a RESUMED Home / Gallery (a tap during a transition is dropped).
+        if (scanCheck?.isActive != true && NavGuard.mayNavigate(origin.lifecycle.currentState)) {
             // M4-P1 gate N4: the check suspends (up to ~1 s), so the user may leave Home / Gallery meanwhile (e.g.
             // tap Settings). Navigate only if the screen that asked is still on top.
-            val origin = navController.currentBackStackEntry
             scanChecking = true
             scanCheck = scope.launch {
                 try {
@@ -127,34 +132,42 @@ fun AppNavHost(navController: NavHostController = rememberNavController()) {
     }
 
     NavHost(navController = navController, startDestination = if (done) Routes.HOME else Routes.ONBOARDING) {
-        composable(Routes.ONBOARDING) {
+        // RC2 MAJOR 3: every user-triggered navigation from a list screen goes through entry.ifResumed (forward) or
+        // navController.popFrom(entry) (Back), so a double tap cannot open two screens or pop two (NavGuard).
+        composable(Routes.ONBOARDING) { entry ->
+            // OnboardingScreen already ignores a second tap (its `finishing` flag) and calls back after a suspending
+            // write, possibly while the app is in the background. So no RESUMED check here (it could strand the user
+            // on a dead onboarding); only "still on top", which also covers a stale callback.
+            val stillOnTop = { navController.currentBackStackEntry?.id == entry.id }
             OnboardingScreen(
-                onDone = { navController.navigate(Routes.HOME) { popUpTo(Routes.ONBOARDING) { inclusive = true } } },
+                onDone = { if (stillOnTop()) navController.navigate(Routes.HOME) { popUpTo(Routes.ONBOARDING) { inclusive = true } } },
                 onCalibrateNow = {
-                    navController.navigate(Routes.HOME) { popUpTo(Routes.ONBOARDING) { inclusive = true } }
-                    navController.navigate(Routes.CALIBRATE)
+                    if (stillOnTop()) {
+                        navController.navigate(Routes.HOME) { popUpTo(Routes.ONBOARDING) { inclusive = true } }
+                        navController.navigate(Routes.CALIBRATE)
+                    }
                 },
             )
         }
-        composable(Routes.HOME) {
+        composable(Routes.HOME) { entry ->
             NonArScreenAdEffect(ads)
             HomeScreen(
-                onMeasure = { navController.navigate(Routes.measure(it)) },
-                onCalibrate = { navController.navigate(Routes.CALIBRATE) },
-                onHistory = { navController.navigate(Routes.HISTORY) },
-                onSettings = { navController.navigate(Routes.SETTINGS) },
-                onScan = startScan,
+                onMeasure = { mode -> entry.ifResumed { navController.navigate(Routes.measure(mode)) } },
+                onCalibrate = { entry.ifResumed { navController.navigate(Routes.CALIBRATE) } },
+                onHistory = { entry.ifResumed { navController.navigate(Routes.HISTORY) } },
+                onSettings = { entry.ifResumed { navController.navigate(Routes.SETTINGS) } },
+                onScan = { startScan(entry) },
                 scanChecking = scanChecking,
-                onGallery = { navController.navigate(Routes.GALLERY) },
-                onDistance = { navController.navigate(Routes.DISTANCE) },
+                onGallery = { entry.ifResumed { navController.navigate(Routes.GALLERY) } },
+                onDistance = { entry.ifResumed { navController.navigate(Routes.DISTANCE) } },
             )
         }
-        composable(Routes.DISTANCE) {
+        composable(Routes.DISTANCE) { entry ->
             // An AR screen: no ad or consent form may open over it (PLAN v3 review MAJOR 1). It saves nothing, so no
             // visit tracker.
             ArScreenAdGuard(ads)
             val vm = viewModel { RangefinderViewModel(container.measureSettings, container.appSettings) }
-            RangefinderRoute(onBack = { navController.popBackStack() }, viewModel = vm)
+            RangefinderRoute(onBack = { navController.popFrom(entry) }, viewModel = vm)
         }
         composable(Routes.SCAN) { entry ->
             val vm = viewModel {
@@ -175,28 +188,35 @@ fun AppNavHost(navController: NavHostController = rememberNavController()) {
                     photoStore = com.spaceview.app.scan.FileReviewPhotoStore(java.io.File(context.cacheDir, com.spaceview.data.gallery.GalleryRepository.SCAN_REVIEW_DIR)),
                 )
             }
-            // A scan visit is a Measure-style visit: an interstitial is only possible after a save, and only
-            // once the next non-AR screen has resumed (never over the camera). The AR steps inside the route
-            // mark themselves with ArScreenAdGuard.
+            // A scan visit: an interstitial is only possible after a save, and only on the non-AR Saved screen, shown
+            // **before** Done / Back navigates (RC2 MAJOR 2), so it never opens over the camera or after the next
+            // screen is visible. The AR steps inside the route mark themselves with ArScreenAdGuard.
             LaunchedEffect(entry.id) { ads.onMeasureEntered(entry.id) }
-            val isCurrent = { navController.currentBackStackEntry?.id == entry.id }
+            val activity = LocalActivity.current
+            // While Done / Back is deciding or showing the ad, every other exit from this screen is ignored, so an ad
+            // can't follow the user onto Place or a second navigation (one tap, one exit).
+            val isCurrent = { navController.currentBackStackEntry?.id == entry.id && !ads.isLeavingVisit(entry.id) }
+            // ScanRoute calls onClose from the type picker and Review (nothing saved yet: no ad, immediate) and for
+            // system Back on Saved (an ad slot, ui-ux §5.2), and onDone only from Saved.
+            val leaveThroughAdSlot: (NextAction, () -> Unit) -> Unit = { action, navigate ->
+                if (isCurrent()) {
+                    if (activity == null) {
+                        ads.onVisitLeftWithoutAd(entry.id)
+                        navigate()
+                    } else {
+                        // The continuation re-checks the entry only (the leaving flag is cleared just before it runs).
+                        ads.leaveVisitAtAdSlot(activity, entry.id, action) {
+                            if (navController.currentBackStackEntry?.id == entry.id) navigate()
+                        }
+                    }
+                }
+            }
             ScanRoute(
                 viewModel = vm,
-                // Leaving before saving never arms an ad (nothing was saved this visit).
-                onClose = {
-                    if (isCurrent()) {
-                        ads.onMeasureLeaving(entry.id)
-                        navController.popBackStack()
-                    }
-                },
-                // Done on Saved (Back uses onClose): the end of a content segment, an ad slot (ui-ux §5.2).
-                onDone = {
-                    if (isCurrent()) {
-                        ads.onMeasureLeaving(entry.id)
-                        navController.navigate(Routes.GALLERY) { popUpTo(Routes.HOME) }
-                    }
-                },
-                // Place: never an ad (M3 gallery review MAJOR 3). The visit closes without arming a chance.
+                onClose = { leaveThroughAdSlot(NextAction.BACK) { navController.popBackStack() } },
+                // Done on Saved: the end of a content segment, the ad slot (ui-ux §5.2).
+                onDone = { leaveThroughAdSlot(NextAction.DONE) { navController.navigate(Routes.GALLERY) { popUpTo(Routes.HOME) } } },
+                // Place: never an ad (M3 gallery review MAJOR 3). The visit closes without one.
                 onPlace = { id ->
                     if (isCurrent()) {
                         ads.onVisitLeftWithoutAd(entry.id)
@@ -206,7 +226,7 @@ fun AppNavHost(navController: NavHostController = rememberNavController()) {
                     }
                 },
                 // Gallery full at Save (Review is a non-AR step): the scan's draft stays in its view model.
-                onOpenPaywall = { navController.openPaywall(it) },
+                onOpenPaywall = { if (isCurrent()) navController.openPaywall(it) },
             )
         }
         composable(
@@ -215,15 +235,14 @@ fun AppNavHost(navController: NavHostController = rememberNavController()) {
         ) { entry ->
             val vm = viewModel { MeasureViewModel(container.measureSettings, container.appSettings, container.history, container.clock, container.arcoreVersion) }
             ArScreenAdGuard(ads)
-            // One Measure visit per back-stack entry (the id survives activity recreation).
+            // One Measure visit per back-stack entry (the id survives activity recreation). Saves count toward the
+            // ad caps, but Measure has no Saved / Done step, so leaving it never shows an interstitial, now or on the
+            // next screen (RC2 MAJOR 2: a delayed ad would pop up after Home is already visible).
             LaunchedEffect(entry.id) { ads.onMeasureEntered(entry.id) }
-            // Leaving arms an after-measure interstitial chance only if something was saved during
-            // this visit. The ad is never requested here: Home asks for it once it is RESUMED, i.e.
-            // after the transition, with the AR screen gone (AdsManager.onNonArScreenResumed).
             val close: () -> Unit = {
                 // Ignore a second tap while the exit transition runs (it would pop Home too).
                 if (navController.currentBackStackEntry?.id == entry.id) {
-                    ads.onMeasureLeaving(entry.id)
+                    ads.onVisitLeftWithoutAd(entry.id)
                     navController.popBackStack()
                 }
             }
@@ -235,29 +254,29 @@ fun AppNavHost(navController: NavHostController = rememberNavController()) {
                 onClose = close,
             )
         }
-        composable(Routes.CALIBRATE) {
+        composable(Routes.CALIBRATE) { entry ->
             val vm = viewModel { MeasureViewModel(container.measureSettings, container.appSettings, container.history, container.clock, container.arcoreVersion) }
             ArScreenAdGuard(ads)
             MeasureRoute(
                 initialMode = MeasureMode.DISTANCE,
                 startWithCalibration = true,
                 viewModel = vm,
-                onClose = { navController.popBackStack() },
+                onClose = { navController.popFrom(entry) },
             )
         }
-        composable(Routes.HISTORY) {
+        composable(Routes.HISTORY) { entry ->
             NonArScreenAdEffect(ads)
             val vm = viewModel { HistoryViewModel(container.history, container.appSettings) }
-            HistoryScreen(viewModel = vm, onBack = { navController.popBackStack() })
+            HistoryScreen(viewModel = vm, onBack = { navController.popFrom(entry) })
         }
-        composable(Routes.GALLERY) {
+        composable(Routes.GALLERY) { entry ->
             NonArScreenAdEffect(ads)
             val vm = viewModel { GalleryViewModel(container.galleryRepository, container.appSettings) }
             GalleryScreen(
                 viewModel = vm,
-                onOpen = { navController.navigate(Routes.galleryItem(it)) },
-                onBack = { navController.popBackStack() },
-                onScan = startScan,
+                onOpen = { id -> entry.ifResumed { navController.navigate(Routes.galleryItem(id)) } },
+                onBack = { navController.popFrom(entry) },
+                onScan = { startScan(entry) },
             )
         }
         composable(
@@ -269,28 +288,28 @@ fun AppNavHost(navController: NavHostController = rememberNavController()) {
             val vm = viewModel { GalleryItemViewModel(id, container.galleryRepository, container.appSettings) }
             GalleryItemScreen(
                 viewModel = vm,
-                onPlace = { navController.openPlace(id) },
-                onBack = { navController.popBackStack() },
+                onPlace = { entry.ifResumed { navController.openPlace(id) } },
+                onBack = { navController.popFrom(entry) },
             )
         }
-        composable(Routes.SETTINGS) {
+        composable(Routes.SETTINGS) { entry ->
             NonArScreenAdEffect(ads)
             SettingsRoute(
-                onRecalibrate = { navController.navigate(Routes.CALIBRATE) },
-                onBack = { navController.popBackStack() },
-                onOpenPaywall = { navController.openPaywall(it) },
-                onOpenHelp = { navController.openHelp() },
-                onOpenAbout = { navController.openAbout() },
+                onRecalibrate = { entry.ifResumed { navController.navigate(Routes.CALIBRATE) } },
+                onBack = { navController.popFrom(entry) },
+                onOpenPaywall = { feature -> entry.ifResumed { navController.openPaywall(feature) } },
+                onOpenHelp = { entry.ifResumed { navController.openHelp() } },
+                onOpenAbout = { entry.ifResumed { navController.openAbout() } },
             )
         }
         // M5 remainder (Builder B): Help / FAQ and About, from Settings.
         helpAndAboutDestinations(navController)
         // M4 Place in room (Builder A): AR screen with its own ArScreenAdGuard; Free (K2/K5/D7).
         placeDestination(
-            onBack = { navController.popBackStack() },
+            onBack = { navController.popIfOn(PlaceDestination.ROUTE_PATTERN) },
             onOpenPaywall = { navController.openPaywall(it) },
         )
         // Pro paywall (Builder B): no ad effect on this screen.
-        paywallDestination(onClose = { navController.popBackStack() })
+        paywallDestination(onClose = { navController.popIfOn(PaywallDestination.ROUTE_PATTERN) })
     }
 }

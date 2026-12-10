@@ -134,7 +134,7 @@
     <string name="accuracy_good">अच्छा</string>
     <string name="accuracy_fair">ठीक-ठाक</string>
     <string name="accuracy_rough">अंदाज़न</string>
-    <string name="accuracy_good_hint">लगभग आधे सेंटीमीटर तक सही।</string>
+    <string name="accuracy_good_hint" formatted="false">लगभग 1% तक सही (छोटी चीज़ों पर 5 mm तक)। सटीक दायरा ± में दिखता है।</string>
     <string name="accuracy_fair_hint">प्लान करने के लिए ठीक है। ख़रीदने से पहले एक बार जाँच लें।</string>
     <string name="accuracy_rough_hint">मोटा अंदाज़ा। पास जाएँ या रोशनी बढ़ाएँ।</string>
     <string name="a11y_accuracy_good">अच्छी सटीकता</string>

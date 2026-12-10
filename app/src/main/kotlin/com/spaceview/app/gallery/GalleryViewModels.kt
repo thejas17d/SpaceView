@@ -23,7 +23,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 data class GalleryCard(
     val item: GalleryItem,
     val dimsText: String,
-    /** TVs: diagonal ("43.0 in"; "109 cm (43.0 in)" with the metric preference); null otherwise. */
+    /** TVs and frames (2026-12-01 audit item 5): diagonal ("43.0 in"; "109 cm (43.0 in)" with the metric preference); null otherwise. */
     val diagonalText: String?,
     /** Largest ± of the measured dimensions ("± 1 cm"); null when every dimension is an estimate. */
     val plusMinusText: String?,

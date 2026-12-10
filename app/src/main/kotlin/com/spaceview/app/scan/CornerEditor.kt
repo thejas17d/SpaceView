@@ -267,6 +267,30 @@ internal fun placementSigma(snapSigma: FloatArray, canvas: IntSize, imageW: Int,
     return FloatArray(4) { k -> snapSigma.getOrNull(k)?.takeIf { it.isFinite() } ?: finger }
 }
 
+/** Twice the signed area of the quad [c] (x, y pairs, in order): its winding (> 0 or < 0) in image coordinates. */
+internal fun signedArea2(c: FloatArray): Double {
+    var s = 0.0
+    for (k in 0 until 4) {
+        val j = (k + 1) % 4
+        s += c[2 * k].toDouble() * c[2 * j + 1] - c[2 * j].toDouble() * c[2 * k + 1]
+    }
+    return s
+}
+
+/**
+ * True when [corners] go round in the same direction as [autoCorners] (2026-12-01 audit item 14). The geometry check
+ * accepts a convex quad in either winding, but a mirrored order (TL, BL, BR, TR) measures the left and right sides as
+ * the "width": W and H swapped, silently. Such corners are refused like an unmeasurable outline. A quarter turn of the
+ * photo never changes the winding, so sensor and display corners can be compared alike. A degenerate quad (no area) is
+ * refused too.
+ */
+internal fun sameWinding(corners: FloatArray, autoCorners: FloatArray): Boolean {
+    if (corners.size != 8 || autoCorners.size != 8) return false
+    val a = signedArea2(corners)
+    val b = signedArea2(autoCorners)
+    return a.isFinite() && b.isFinite() && a != 0.0 && b != 0.0 && (a > 0) == (b > 0)
+}
+
 /** TalkBack nudge step, in pixels of the upright photo. */
 private const val A11Y_STEP_PX = 2f
 

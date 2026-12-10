@@ -89,8 +89,11 @@ object CornerAdjust {
         val scale = if (auto.calibrated) calibrationScale(auto, autoCornersPx, camera, plane, tier) else null
         val calibrated = auto.calibrated && scale != null
         val k = scale ?: 1.0
-        val w = Measurement(face.width.value * k, face.width.sigma * k)
-        val h = Measurement(face.height.value * k, face.height.sigma * k)
+        // The Auto outline's extra (warm-up) scale σ, re-applied in quadrature: the re-measured geometry only carries the tier's.
+        val x = auto.extraScaleSigmaRel
+        fun widen(value: Double, sigma: Double) = Measurement(value, kotlin.math.sqrt(sigma * sigma + (x * value) * (x * value)))
+        val w = widen(face.width.value * k, face.width.sigma * k)
+        val h = widen(face.height.value * k, face.height.sigma * k)
         val diagonal = if (auto.shape == ScanShape.FLAT) {
             val d = sqrt(w.value * w.value + h.value * h.value)
             // Fully correlated errors (an upper bound), as the Review and the Gallery state a diagonal's ±.
@@ -110,6 +113,7 @@ object CornerAdjust {
             geometryConsistent = auto.geometryConsistent,
             face = FrontFace(face.corners, auto.face.normal),
             choice = auto.choice,
+            extraScaleSigmaRel = x,
         )
     }
 

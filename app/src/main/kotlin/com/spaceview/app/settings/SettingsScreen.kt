@@ -1,6 +1,7 @@
 package com.spaceview.app.settings
 
 import android.content.res.Configuration
+import android.widget.Toast
 import androidx.activity.compose.LocalActivity
 import androidx.annotation.StringRes
 import androidx.compose.foundation.Canvas
@@ -215,22 +216,31 @@ fun SettingsScreen(
     val sounds by repository.soundsEnabled.collectAsStateWithLifecycle(true)
     val measure by measureRepository.settings.collectAsStateWithLifecycle(MeasureSettings())
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val calibratedAt = measure.calibration?.calibratedAtMillis
+    // A disk error (full storage, I/O) must not crash Settings: the control simply snaps back and a short message
+    // says why (RC2 shell audit item 6). Cancellation (leaving Settings) is not a failure.
+    val persist: (suspend () -> Unit) -> Unit = { write ->
+        scope.launch {
+            if (!SettingsWrites.succeeded(write)) {
+                Toast.makeText(context, R.string.measure_storage_failed, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
     SettingsContent(
         units = units,
-        onUnitsChange = { scope.launch { repository.setUnitPreference(it) } },
+        onUnitsChange = { value -> persist { repository.setUnitPreference(value) } },
         sounds = sounds,
-        onSoundsChange = { scope.launch { repository.setSoundsEnabled(it) } },
+        onSoundsChange = { enabled -> persist { repository.setSoundsEnabled(enabled) } },
         depth = measure.depthEnabled,
-        // A disk error must not crash Settings; the switch then simply snaps back.
-        onDepthChange = { enabled -> scope.launch { runCatching { measureRepository.setDepthEnabled(enabled) } } },
+        onDepthChange = { enabled -> persist { measureRepository.setDepthEnabled(enabled) } },
         // SM1a (Builder A): hands-free point drop, persisted next to depth in the measuring store.
         handsFree = measure.handsFreeEnabled,
-        onHandsFreeChange = { enabled -> scope.launch { runCatching { measureRepository.setHandsFreeEnabled(enabled) } } },
+        onHandsFreeChange = { enabled -> persist { measureRepository.setHandsFreeEnabled(enabled) } },
         calibratedAtMillis = calibratedAt,
         // CalibrationRecord.isStale: older than 30 days (MAX_AGE_MILLIS) or dated in the future.
         calibrationStale = measure.calibration?.isStale(clock()) == true,
-        onClearCalibration = { scope.launch { runCatching { measureRepository.clearCalibration() } } },
+        onClearCalibration = { persist { measureRepository.clearCalibration() } },
         onRecalibrate = onRecalibrate,
         onOpenPrivacyOptions = onOpenPrivacyOptions,
         privacyOptionsRequired = privacyOptionsRequired,

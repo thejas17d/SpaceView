@@ -21,12 +21,13 @@ fun ArScreenAdGuard(adsManager: AdsManager = AdsManager.get(LocalContext.current
 }
 
 /**
- * For non-AR destinations (Home, History, Settings). Inside a navigation destination the lifecycle
- * owner is the back-stack entry, which only reaches RESUMED after its enter transition has
- * finished, so a pending after-measure interstitial is never considered mid-transition.
+ * For non-AR destinations (Home, History, Settings, the scan's Saved screen). Inside a navigation destination the
+ * lifecycle owner is the back-stack entry, which only reaches RESUMED after its enter transition has finished.
+ * It retries consent and preloads; it never shows an interstitial (that only happens on the Saved screen, before
+ * its Done / Back navigation: [AdsManager.leaveVisitAtAdSlot]).
  *
- * The in-app review prompt ([ReviewPrompter]) asks only here, and only after the ads manager has
- * claimed this resume for an owed interstitial (if any), so the two never collide.
+ * The in-app review prompt ([ReviewPrompter]) asks only here; it waits while an interstitial is being decided or
+ * shown ([AdsManager.interstitialBusy]), so the two never collide.
  */
 @Composable
 fun NonArScreenAdEffect(
@@ -39,6 +40,6 @@ fun NonArScreenAdEffect(
             adsManager.onNonArScreenResumed(activity)
             reviews?.maybeAsk(activity)
         }
-        onPauseOrDispose { adsManager.onNonArScreenPaused() }
+        onPauseOrDispose { }
     }
 }

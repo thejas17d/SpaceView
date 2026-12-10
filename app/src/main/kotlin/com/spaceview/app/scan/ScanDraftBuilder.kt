@@ -15,7 +15,6 @@ import com.spaceview.engine.DeviceTier
 import com.spaceview.engine.MeasureContext
 import com.spaceview.engine.Measurement
 import com.spaceview.engine.Quality
-import com.spaceview.engine.Uncertainty
 import kotlin.math.ceil
 import kotlin.math.roundToLong
 import kotlin.math.sqrt
@@ -46,6 +45,13 @@ data class ScanValues(
     /** True when every side is within what the gallery accepts (1 mm – 50 m). */
     val isSavable: Boolean
         get() = listOf(width, height, depth).all { GalleryRepository.isValidSide(it.meters) }
+
+    /**
+     * No side is measured any more (all typed or preset): no badge and no "measured" claim, as in the gallery
+     * (2026-12-01 audit items 3 and 6).
+     */
+    val allEstimated: Boolean
+        get() = width.isEstimate && height.isEstimate && depth.isEstimate
 }
 
 /**
@@ -54,7 +60,8 @@ data class ScanValues(
  *
  * Honesty rules: a measured value always carries a ± above zero (the tier floor guarantees it); a
  * preset ([DimensionSource.PRESET]) or typed ([DimensionSource.TYPED]) value is an estimate with no ±
- * (`bound95 = 0`); the badge only rates what is still measured.
+ * (`bound95 = 0`); the badge only rates what is still measured, and an edit never raises it above the AR badge
+ * ([GalleryRepository.qualityAfterEdit], the gallery's rule).
  */
 object ScanDraftBuilder {
 
@@ -106,15 +113,28 @@ object ScanDraftBuilder {
         val d = pick(ScanDim.DEPTH, baseDepth)
 
         val measuredDims = listOf(w, h, d).filter { !it.isEstimate }
-        val untouched = measuredDims.size == listOf(outline.width, outline.height, outline.depth).count { it != null }
         val quality = when {
             measuredDims.isEmpty() -> Quality.ROUGH
             // Nothing edited: exactly the badge the user saw in AR (it includes the corner-geometry check).
-            untouched -> outline.quality
+            edits.isEmpty() -> outline.quality
             !outline.geometryConsistent -> Quality.ROUGH
-            else -> Quality.worst(*measuredDims.map { qualityOf(it) }.toTypedArray())
+            // 2026-12-01 audit item 3: the gallery's rule (the worse of the AR badge and the still-measured sides), so
+            // an edit never raises the badge and the Review shows what the gallery will show after the same edit.
+            else -> GalleryRepository.qualityAfterEdit(outline.quality, w, h, d) ?: Quality.ROUGH
         }
         return ScanValues(w, h, d, diagonal(kind, outline, w, h), quality, outline.calibrated && measuredDims.isNotEmpty())
+    }
+
+    /**
+     * The sizes as one line for the gallery-full card and its share text, exactly as the gallery writes them
+     * (2026-12-01 audit item 2): "45.5 × 61 × ~3 cm (± 1 cm)", "~" on every preset or typed side, the largest
+     * measured ± once, no ± when nothing is measured.
+     */
+    fun compactText(kind: ObjectKind, values: ScanValues, pref: com.spaceview.engine.UnitPreference): String {
+        val dims = listOf(values.width, values.height, values.depth)
+        val unit = GalleryFormatter.primaryUnit(kind, pref)
+        val text = GalleryFormatter.compactDims(dims, unit)
+        return GalleryFormatter.maxPlusMinus(dims, unit)?.let { "$text ($it)" } ?: text
     }
 
     @Suppress("UNUSED_PARAMETER")
@@ -134,8 +154,6 @@ object ScanDraftBuilder {
         if (!w.isEstimate && !h.isEstimate && d > 0) return Dimension.measured(d, (w.meters * w.bound95 + h.meters * h.bound95) / d)
         return if (w.source == DimensionSource.TYPED || h.source == DimensionSource.TYPED) Dimension.typed(d) else Dimension.preset(d)
     }
-
-    private fun qualityOf(d: Dimension): Quality = Quality.of(Measurement(d.meters, d.bound95 / Uncertainty.K95))
 
     /** The tip worth showing on the review (only for Fair / Rough). Calibration does not carry into a scan, so it is never suggested. */
     fun reviewTip(quality: Quality, tip: ImprovementTip?): ImprovementTip? {

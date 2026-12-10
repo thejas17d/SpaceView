@@ -90,14 +90,17 @@ class ContextFormatted(val primary: FormattedLength, val secondary: String?) {
 /**
  * Unit conversion and **precision-honest** formatting. All functions are pure.
  *
- * Rounding rule ("never show more precision than the ±, never a smaller ± than computed"):
- * - The displayed ± is always rounded **up** (M2 review M1): the shown ± is ≥ the computed ±95.
- * - Decimal units: the ±95 is rounded up to its displayed significant figures — one, two when it
- *   starts with 1 ("± 1.4") — and the value is then rounded to the decimal place of the leading digit
- *   of that **rounded** ± (±1.4 cm → whole cm; ±0.5 cm → 0.1 cm; ±12 cm → 10 cm; ±0.95 cm shows as
- *   "± 1.0" with a whole-cm value; ±2.3 cm shows as "± 3"), never finer than the unit's minimum (1 mm).
- * - Fractional inches / feet-inches: the ± is shown as the smallest of 1/16, 1/8, 1/4, 1/2, 1 inch
- *   not below it (whole inches rounded up above 1″), and the value is rounded to that step (1″ at most).
+ * Rounding rule ("never show more precision than the ±, and the shown interval always contains the computed one"):
+ * - Decimal units: the ±95 is rounded **up** to its displayed significant figures — one, two when it starts with 1
+ *   ("± 1.4") — and the value is rounded to the **same decimal place as the shown ±** (the metrology convention:
+ *   ±1.4 cm → 0.1 cm; ±0.5 cm → 0.1 cm; ±12 cm → 1 cm; ±0.95 cm shows as "± 1.0"; ±2.3 cm shows as "± 3"), never
+ *   finer than the unit's minimum (1 mm).
+ * - Fractional inches / feet-inches: the value is rounded to the largest of 1/16, 1/8, 1/4, 1/2, 1 inch not above
+ *   half the shown ±, and the ± is shown rounded up to sixteenths below 1″, quarters up to 4″, whole inches above.
+ * - **Containment (2026-12-01 audit M2):** rounding the value moves it by up to half a step, so the shown ± covers that
+ *   shift too: shown ± ≥ computed ±95 + |value − shown value|. Before, the value was rounded to the ±'s *leading*
+ *   place ("503.27 ± 18" showed as "500 ± 18", whose top 518 is below the computed 521.3): coverage fell from 95 % to
+ *   about 86 % in the worst case.
  * Output always uses '.' as decimal separator and Western digits (Locale.ROOT).
  */
 object Units {
@@ -172,17 +175,78 @@ object Units {
         val r1 = maxOf(ceilTo(pm, maxOf(min, sigFigStep(pm))), min)
         val pmStep = maxOf(min, sigFigStep(r1))
         val r2 = maxOf(ceilTo(r1, pmStep), pmStep)
-        return DecimalSteps(r2, pmStep, maxOf(min, decimalLeadingPlace(r2)))
+        return DecimalSteps(r2, pmStep, pmStep)
+    }
+
+    /**
+     * The decimal value rounded on its ± step, and the ± that keeps the shown interval around the computed one: steps
+     * from [pm] + the rounding shift, re-derived until stable (the step never shrinks, so this ends in ≤ 3 rounds).
+     */
+    private fun containedDecimal(v: Double, pm: Double, min: Double): Pair<Double, DecimalSteps> {
+        var steps = decimalSteps(pm, min)
+        var shown = roundTo(v, steps.valueStep)
+        repeat(3) {
+            val needed = pm + abs(v - shown)
+            if (steps.plusMinus >= needed * (1 - REL_EPS)) return shown to steps
+            steps = decimalSteps(needed, min)
+            shown = roundTo(v, steps.valueStep)
+        }
+        return shown to steps
+    }
+
+    /** The same for fractional inches / feet-inches: value on the fraction step, ± covering the shift. */
+    private fun containedFraction(v: Double, pm: Double): Pair<Double, Double> {
+        var pmShown = containedFractionPm(pm)
+        var shown = roundTo(v, fractionValueStep(pmShown))
+        repeat(3) {
+            val needed = pm + abs(v - shown)
+            if (pmShown >= needed * (1 - REL_EPS)) return shown to pmShown
+            pmShown = containedFractionPm(needed)
+            shown = roundTo(v, fractionValueStep(pmShown))
+        }
+        return shown to pmShown
+    }
+
+    /**
+     * The shown ± in inches when the value is rounded too: up to the next 1/16″ below 1″ (so a 0.53″ need reads
+     * "9/16", not a doubled "1"), the next 1/4″ up to 4″, whole inches above.
+     */
+    private fun containedFractionPm(x: Double): Double = when {
+        x < 1.0 -> maxOf(ceilTo(x, 1.0 / 16), 1.0 / 16)
+        x < 4.0 -> ceilTo(x, 0.25)
+        else -> ceilTo(x, 1.0)
+    }
+
+    /** The value step for a shown ± of [pmShown] inches: the largest of 1/16 … 1″ not above half of it. */
+    private fun fractionValueStep(pmShown: Double): Double {
+        var step = 1.0 / 16
+        for (c in FRACTION_STEPS) if (c <= pmShown / 2 * (1 + REL_EPS)) step = c
+        return step
     }
 
     /** Formats a length measurement in [unit] with its ±95 (see the object docs for the rounding rule). */
     fun format(m: Measurement, unit: LengthUnit): FormattedLength {
-        val pm = if (m.sigma > 0) fromMetres(m.bound95, unit) else 0.0
-        val step = stepFor(pm, unit)
         val v = fromMetres(m.value, unit)
-        val valueText = formatValue(v, unit, step)
-        val pmText = if (m.sigma > 0) formatPlusMinus(pm, unit, step) else null
-        return FormattedLength(valueText, unit.symbol, pmText, unit, step)
+        if (!(m.sigma > 0)) {
+            val step = stepFor(0.0, unit)
+            return FormattedLength(formatValue(v, unit, step), unit.symbol, null, unit, step)
+        }
+        val pm = fromMetres(m.bound95, unit)
+        return when (unit) {
+            LengthUnit.INCH_FRACTION, LengthUnit.FEET_INCHES -> {
+                val (shown, pmShown) = containedFraction(v, pm)
+                val step = fractionValueStep(pmShown)
+                val valueText = if (unit == LengthUnit.INCH_FRACTION) fractionText(shown) else feetInchesText(shown)
+                val pmText = fractionText(pmShown) + if (unit == LengthUnit.FEET_INCHES) "″" else ""
+                FormattedLength(valueText, unit.symbol, pmText, unit, step)
+            }
+            else -> {
+                val (shown, steps) = containedDecimal(v, pm, minStep(unit))
+                val valueText = decimalText(shown, steps.valueStep)
+                val pmText = String.format(Locale.ROOT, "%.${decimalsFor(steps.plusMinusStep)}f", steps.plusMinus)
+                FormattedLength(valueText, unit.symbol, pmText, unit, steps.valueStep)
+            }
+        }
     }
 
     /**
@@ -229,10 +293,11 @@ object Units {
     /** Formats an area (m² in, any [AreaUnit] out) with the decimal rounding rule. */
     fun formatArea(m: Measurement, unit: AreaUnit): String {
         val v = m.value / unit.squareMetres
+        if (!(m.sigma > 0)) return "${decimalText(v, unit.minStep)} ${unit.symbol}"
         val pm = m.bound95 / unit.squareMetres
-        val steps = decimalSteps(pm, unit.minStep)
-        val vt = decimalText(v, steps.valueStep)
-        return if (m.sigma > 0) "$vt ${unit.symbol} ± ${decimalPlusMinus(pm, unit.minStep)}" else "$vt ${unit.symbol}"
+        val (shown, steps) = containedDecimal(v, pm, unit.minStep)
+        val vt = decimalText(shown, steps.valueStep)
+        return "$vt ${unit.symbol} ± ${String.format(Locale.ROOT, "%.${decimalsFor(steps.plusMinusStep)}f", steps.plusMinus)}"
     }
 
     /** Default area unit: sq ft for rooms unless metric is forced; m² otherwise (cm² for small things). */

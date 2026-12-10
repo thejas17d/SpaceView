@@ -1,6 +1,8 @@
 package com.spaceview.data.history
 
 import com.spaceview.data.gallery.CaptureMethod
+import com.spaceview.data.gallery.GalleryTransactions
+import com.spaceview.data.gallery.RoomGalleryTransactions
 import com.spaceview.engine.DeviceTier
 import com.spaceview.engine.MeasureContext
 import com.spaceview.engine.Measurement
@@ -40,7 +42,11 @@ data class SavedMeasurement(
  * with an empty list, [rename] / [delete] / [clearAll] return false. [save] throws, so the caller can
  * tell the user that nothing was saved (M2 review minor 9).
  */
-class MeasurementRepository(private val dao: MeasurementDao) {
+class MeasurementRepository(
+    private val dao: MeasurementDao,
+    /** Insert and trim run as one transaction (2026-12-01 audit item 12); a pass-through in JVM tests. */
+    private val transactions: GalleryTransactions = GalleryTransactions.None,
+) {
 
     /** Newest first. */
     fun observeHistory(limit: Int = HISTORY_LIMIT): Flow<List<SavedMeasurement>> =
@@ -49,7 +55,8 @@ class MeasurementRepository(private val dao: MeasurementDao) {
             .catch { e -> if (e is CancellationException) throw e else emit(emptyList()) }
 
     /**
-     * Saves a measurement and returns its id. Older rows beyond [HISTORY_LIMIT] are dropped.
+     * Saves a measurement and returns its id. Older rows beyond [HISTORY_LIMIT] are dropped in the same transaction
+     * (2026-12-01 audit item 12): a failed trim rolls the insert back, so a save is either complete or not there.
      * Throws when the database cannot be written; the caller reports it.
      */
     suspend fun save(
@@ -68,7 +75,7 @@ class MeasurementRepository(private val dao: MeasurementDao) {
         calibrationFactor: Double? = null,
         rawPrimaryMetres: Double? = null,
         captureMethod: CaptureMethod? = null,
-    ): Long {
+    ): Long = transactions.run {
         val id = dao.insert(
             MeasurementEntity(
                 kind = kind.name,
@@ -92,7 +99,7 @@ class MeasurementRepository(private val dao: MeasurementDao) {
             ),
         )
         dao.trimTo(HISTORY_LIMIT)
-        return id
+        id
     }
 
     /** False when the database could not be written. */
@@ -119,8 +126,10 @@ class MeasurementRepository(private val dao: MeasurementDao) {
          * Repository on the app's Room database (opened lazily on the first query). Call once per
          * process (AppContainer); Room types stay internal to `:data`.
          */
-        fun create(context: android.content.Context): MeasurementRepository =
-            MeasurementRepository(com.spaceview.data.SpaceViewDatabase.get(context).measurementDao())
+        fun create(context: android.content.Context): MeasurementRepository {
+            val db = com.spaceview.data.SpaceViewDatabase.get(context)
+            return MeasurementRepository(db.measurementDao(), RoomGalleryTransactions(db))
+        }
 
         /** History keeps the newest 200 measurements. */
         const val HISTORY_LIMIT = 200

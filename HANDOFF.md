@@ -2,7 +2,7 @@
 
 Living context file so any new session/LLM can continue. Updated after every step of work.
 
-_Last updated: 2026-11-30 — closed testing (Alpha) live with 0.9.0 but **0 testers opted in** (the 12 × 14-day clock has not started); build 2 (0.9.1) built, not yet uploaded. PLAN v3.1 **RC round** done (`docs/reviews/PLAN-v3.1-RC-review.md`): evidence-checked rectangle lifts, honest ± in every branch, N2/v10/v14/v16; independent review + re-check findings all fixed; see the RC entry at the end of "Next steps"._
+_Last updated: 2026-12-01 — "+" button + Place-in-room accuracy round done locally (not pushed, by the user's request; see the 2026-12-01 entry). Before that, 2026-11-30 — closed testing (Alpha) live with 0.9.0 but **0 testers opted in** (the 12 × 14-day clock has not started); build 2 (0.9.1) built, not yet uploaded. PLAN v3.1 **RC round** done (`docs/reviews/PLAN-v3.1-RC-review.md`): evidence-checked rectangle lifts, honest ± in every branch, N2/v10/v14/v16; independent review + re-check findings all fixed; see the RC entry at the end of "Next steps"._
 
 ## What SpaceView is
 Android-first (Google Play) AR app: measure anything precisely; scan an object (e.g. photo frame in a café) → save to "AR Gallery" with exact dimensions → place it in your room at true size. Later: B2B for Indian retailers (Croma, Reliance Digital, furniture), iOS (ARKit/LiDAR).
@@ -562,6 +562,23 @@ Original brief: user's pasted spec (8→9 agents, orchestrator = Claude Opus 5.5
     - v10 stays a condition on C13 (needs a VIO jitter term);
     - v7 blur tuning (device);
     - build 3 (versionCode 3) needs the licence key and AdMob IDs, after the user's §25/§26 run.
+- **2026-12-01: "+" button and Place-in-room accuracy round — LOCAL ONLY (the user said: don't push).** Record: `docs/reviews/2026-12-01-tap-and-place-review.md`.
+  - "+": a tap places the point where it was tapped (`TapRules`: steady estimate within max(5 mm, 1 %) of the tapped spot, else "hold steady"); no warm-up refusal any more: early points are provisional (+5 % scale σ while warming, 1 % residual) with a "move to confirm the size" hint; calibration, hands-free and the rectangle finder still wait for the sweep.
+  - Place: floor snap (3 cm) / furniture refusal (≥ 25 cm above), wall angle from planes only, extended plane only with an agreeing point, below-floor clamp, verdict as placed (spin, linear σ) + surface mismatch + preset cap, chip shows W × H ± , front-face note, GLB dark back face, no black-panel rebuild.
+  - Independent audit + review + re-check; tests engine 284 / ar 193 / data 70 / app 360 (re-check PASS), 0 failures; kover OK; lint 0 errors (5 old warnings). Device: TESTING §27.
+  - **Next:** user runs TESTING §25–§27 on the phone; then commit + push (when the user says) and build 3 with the licence key + AdMob IDs.
+- **2026-12-07 (found on resume): an "RC2 audit" round ran on 2026-12-01 from 14:20 to 16:50 IST and was never recorded here.** Its edits are uncommitted and unverified, with no review doc. They cover: `nav/NavGuard.kt` (double-tap guard: two AR screens), `settings/SettingsWrites.kt` (DataStore write failures), `data/gallery/SaveTokens.kt` (no duplicate save after process death), `strings_rc2_*` EN+HI, `locales_config.xml`, `baseline-prof.txt`, `ALLOW_TEST_RELEASE` in CI, and the privacy page (18+, DPDP Act, effective 1 Dec). Before committing: full build + tests, then a quick review.
+- **2026-12-09 user screen recording** (`Desktop/Dev/screenshots/WhatsApp Video 2026-12-08 at 10.22.15 PM.mp4`; Play build, Distance mode, laptop on the lap, Pixel 10a):
+  - Across a laptop keyboard (~30 cm) the app read **129–148 cm, then saved 5′9″ (1.76 m) "Fair ± 2″"**. The crosshair said "2.1 m away" at about 0.4 m.
+  - **Root cause, NOT fixed in the local code:** the first point landed on the floor plane behind the laptop (ARCore plane polygons ignore occlusion). When `hitTest` returns no DepthPoint, `SurfaceChooser.choose` takes a PLANE hit first, and the centre `DepthPatch` (which would show the nearer laptop) is never checked against it. Fix: reject a plane hit when raw depth / feature points at the crosshair are clearly nearer.
+  - **Also NOT fixed:** units flip between cm and ft-in mid-measure (`MeasureFormatter.ROOM_SPAN_M` = 1.5, no hysteresis); "Can't find a surface" shows while the live value and line stay on screen; the result tip "Move closer, under 1 m" uses the wrong range; the plane dots draw through objects; the ± (±5 cm) is far below the real error.
+- **2026-12-10 (orchestrator, user wants to check the app):** CI was green on 58b18cb.
+  - **Working tree fixes:**
+    - `app/build.gradle.kts`: an unverified RC2 edit used `java.io.File` inside the script (unresolved), now `import java.io.File`;
+    - 2 stale app tests updated to the new Units containment rounding ("61.2 cm ± 1.3", "123 m ± 13 m").
+  - All unit tests pass (engine/ar/data/app).
+  - Debug APK: `builds/SpaceView-2026-12-10-debug.apk` (uncommitted tree; it includes the 12-01 tap/place round + the RC2 audit edits; the 12-09 laptop/floor-plane bug is NOT fixed).
+  - No phone was on adb.
 - If resuming after a crash: run `git status` to see uncommitted M2/M5 work; build with lock; re-launch only the missing pieces.
 
 ## Log

@@ -169,6 +169,7 @@ private fun GalleryCardView(card: GalleryCard, onClick: () -> Unit) {
             maxPx = 256,
             modifier = Modifier.fillMaxWidth().aspectRatio(4f / 3f),
             checkerboard = item.modelKind == com.spaceview.engine.ModelKind.CUTOUT,
+            aspect = GalleryFormatter.pictureAspect(item),
         )
         Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -185,7 +186,7 @@ private fun GalleryCardView(card: GalleryCard, onClick: () -> Unit) {
                 modifier = Modifier.semantics { contentDescription = dimsDescription },
             )
             card.diagonalText?.let {
-                val diagonal = stringResource(R.string.gallery_diagonal_short, it)
+                val diagonal = stringResource(diagonalShortRes(item.kind), it)
                 val diagonalSpoken = spokenText(diagonal)
                 Text(diagonal, style = SpaceViewTheme.typography.spec, modifier = Modifier.semantics { contentDescription = diagonalSpoken })
             }

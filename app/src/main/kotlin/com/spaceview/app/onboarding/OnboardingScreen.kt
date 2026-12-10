@@ -63,6 +63,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.spaceview.app.R
 import com.spaceview.app.settings.SettingsRepository
+import com.spaceview.app.settings.SettingsWrites
 import com.spaceview.app.ui.theme.SpaceViewTheme
 import kotlinx.coroutines.launch
 
@@ -77,7 +78,8 @@ private enum class OnboardingPage(@StringRes val title: Int, @StringRes val body
  * accurately / honest accuracy, "typically ±2%") ending in a "Calibrate now / Later" choice.
  *
  * Completion is saved to DataStore ([SettingsRepository.onboardingCompleted]) **before** either
- * callback runs, so the caller can navigate straight away. Back goes to the previous page; on the
+ * callback runs, so the caller can navigate straight away; if that write fails (full storage) the callback still
+ * runs, and onboarding shows again next start. Back goes to the previous page; on the
  * first page it is left to the caller (the system default, i.e. leave the app).
  *
  * @param onDone "Later" (or Skip then Later): continue to the home screen.
@@ -101,7 +103,9 @@ fun OnboardingScreen(
         if (finishing) return
         finishing = true
         scope.launch {
-            repository.setOnboardingCompleted()
+            // A failed write (full storage) must not trap the user here (RC2 shell audit item 6): continue anyway.
+            // The only cost is seeing these three screens once more on the next start.
+            SettingsWrites.succeeded { repository.setOnboardingCompleted() }
             then()
         }
     }

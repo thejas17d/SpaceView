@@ -11,16 +11,16 @@ class RangeFormatTest {
 
     @Test
     fun neverMoreDigitsThanTheBoundSupports() {
-        assertEquals("500 m ± 18 m", RangeFormat.format(m(503.27, 18.0), imperial = false).text)
+        assertEquals("503 m ± 19 m", RangeFormat.format(m(503.27, 18.0), imperial = false).text)
         assertEquals("4.53 m ± 0.06 m", RangeFormat.format(m(4.5312, 0.055), imperial = false).text)
-        assertEquals("120 m ± 13 m", RangeFormat.format(m(123.4, 12.2), imperial = false).text)
+        assertEquals("123 m ± 13 m", RangeFormat.format(m(123.4, 12.2), imperial = false).text)
     }
 
     @Test
     fun imperialUsesDecimalFeet() {
         // 100 m ± 5 m = 328.08 ft ± 16.4 ft → ± rounds up to 17 ft, the value to tens of feet.
         val t = RangeFormat.format(m(100.0, 5.0), imperial = true)
-        assertEquals("330 ft ± 17 ft", t.text)
+        assertEquals("328 ft ± 17 ft", t.text)
         assertEquals(RangeFormat.FEET_SYMBOL, t.unitSymbol)
     }
 

@@ -19,7 +19,7 @@ class CutoutTest {
 
     // ---- GlbWriter.writeCutout -----------------------------------------------------------------------------
 
-    @Test fun opaqueCutoutIsATrueSizeUnlitDoubleSidedQuad() {
+    @Test fun opaqueCutoutIsATrueSizeUnlitTwoFacedQuad() {
         val g = parse(GlbWriter.writeCutout(0.62, 0.41, fakeJpeg, name = "Frame \"A\""))
         val pos = g.floats(0)
         assertEquals(12, pos.size)
@@ -28,7 +28,14 @@ class CutoutTest {
         assertEquals(0.0, GlbTestKit.extent(pos, 2), 0.0)
         assertEquals("centred on the origin", -0.205f, (1 until 12 step 3).minOf { pos[it] }, 1e-6f)
         val mat = g.list("materials")[0]
-        assertEquals(true, mat["doubleSided"])
+        // 2026-12-01 Place audit minor: single-sided front with the picture, and a darkened back (never a mirror image).
+        assertEquals(false, mat["doubleSided"])
+        assertEquals(2, g.primitives.size)
+        val back = g.list("materials")[1]
+        assertEquals(false, back["doubleSided"])
+        val pbr = back["pbrMetallicRoughness"] as Map<String, Any?>
+        assertEquals(listOf(GlbWriter.BACK_SHADE, GlbWriter.BACK_SHADE, GlbWriter.BACK_SHADE, 1.0), pbr["baseColorFactor"])
+        assertTrue("the back keeps the picture's alpha shape", pbr.containsKey("baseColorTexture"))
         assertNull("opaque: no blending", mat["alphaMode"])
         assertTrue((mat["extensions"] as Map<String, Any?>).containsKey("KHR_materials_unlit"))
         assertEquals("image/jpeg", g.list("images")[0]["mimeType"])

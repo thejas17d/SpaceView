@@ -48,6 +48,13 @@ fun MeasureRoute(
     viewModel: MeasureViewModel,
     onClose: () -> Unit,
 ) {
+    // Saves are counted (ad caps, review prompt) here, for as long as the destination is composed (its exit
+    // transition included), not inside the AR screen: a session re-key, the settings-loading frame or the gate
+    // leaving READY no longer drops a Saved event (RC2 shell audit item 7). Exactly one collector counts.
+    val ads = AdsManager.get(LocalContext.current)
+    LaunchedEffect(viewModel) {
+        viewModel.events.collect { e -> if (e == MeasureVmEvent.Saved) ads.recordCompletedScan() }
+    }
     ArGate(onClose = onClose) {
         MeasureArScreen(initialMode, startWithCalibration, viewModel, onClose)
     }
@@ -112,14 +119,11 @@ private fun MeasureArScreen(
                 }
             }
         }
-        val ads = AdsManager.get(LocalContext.current)
         LaunchedEffect(vm) {
             vm.events.collect { e ->
                 transient = when (e) {
-                    MeasureVmEvent.Saved -> {
-                        ads.recordCompletedScan()
-                        TransientMessage.Saved
-                    }
+                    // Counted by MeasureRoute's collector, never here (it would count twice).
+                    MeasureVmEvent.Saved -> TransientMessage.Saved
                     MeasureVmEvent.CalibrationApplied -> TransientMessage.CalibrationApplied
                     MeasureVmEvent.StorageFailed -> TransientMessage.StorageFailed
                 }

@@ -117,9 +117,19 @@ class GalleryRepositoryTest {
         dao: FakeGalleryDao = FakeGalleryDao(),
         codec: GalleryImageCodec = JvmImageCodec,
         transactions: GalleryTransactions = FakeTransactions(dao),
+        saveTokens: SaveTokenStore = SaveTokenStore.None,
     ) = GalleryRepository(
         dao, filesRoot, codec, clock = { now }, io = Dispatchers.IO, transactions = transactions, cacheDir = cacheRoot,
+        saveTokens = saveTokens,
     )
+
+    /** In-memory [SaveTokenStore]. */
+    private class MemoryTokens : SaveTokenStore {
+        val map = HashMap<String, SavedRef>()
+        override fun put(token: String, id: Long, createdAt: Long) { map[token] = SavedRef(id, createdAt) }
+        override fun get(token: String) = map[token]
+        override fun clear() = map.clear()
+    }
 
     private fun draft(
         jpeg: ByteArray? = typicalJpeg,
@@ -738,6 +748,112 @@ class GalleryRepositoryTest {
         assertFalse(repo.deleteAll())
         assertEquals("nothing is half-deleted when the row delete fails", 1, repo.count())
         assertTrue(galleryDir.exists())
+    }
+
+    /** 2026-12-01 audit item 9: a save's token finds its committed row, and only that row. */
+    @Test
+    fun saveTokenFindsOnlyACommittedRow() = runTest {
+        val dao = FakeGalleryDao()
+        val tokens = MemoryTokens()
+        val repo = repo(dao, saveTokens = tokens)
+        val id = repo.save(draft(), "token-1")
+        assertEquals(id, repo.findSavedId("token-1"))
+        assertNull(repo.findSavedId("never-saved"))
+        // The token is written inside the transaction; if that transaction then fails (no commit), there is no row.
+        val failing = object : GalleryTransactions {
+            override suspend fun <R> run(block: suspend () -> R): R {
+                val snapshot = dao.rows.value
+                block()
+                dao.rows.value = snapshot
+                throw IOException("commit failed")
+            }
+        }
+        try {
+            repo(dao, transactions = failing, saveTokens = tokens).save(draft(), "token-2")
+            fail("expected the failed commit to throw")
+        } catch (_: IOException) {
+        }
+        assertNotNull("written before the commit", tokens.map["token-2"])
+        assertNull(repo.findSavedId("token-2"))
+        assertEquals(1, dao.rows.value.size)
+        // A token whose id belongs to a row with another createdAt (an id handed out again) is not that row.
+        tokens.map["token-3"] = SavedRef(id, now + 1)
+        assertNull(repo.findSavedId("token-3"))
+        // Delete my data forgets the tokens too.
+        assertTrue(repo.deleteAll())
+        assertTrue(tokens.map.isEmpty())
+        assertNull(repo.findSavedId("token-1"))
+    }
+
+    /** 2026-12-01 audit item 3: one badge rule after an edit (Review and gallery); it keeps or lowers, never raises. */
+    @Test
+    fun anEditKeepsOrLowersTheBadgeNeverRaisesIt() {
+        val good = Dimension.measured(0.40, 0.003) // 0.75 %: GOOD on its own
+        val rough = Dimension.measured(0.40, 0.05) // 12.5 %: ROUGH
+        val typedW = Dimension.typed(0.6)
+        val presetD = Dimension.preset(0.03)
+        assertEquals(Quality.FAIR, GalleryRepository.qualityAfterEdit(Quality.FAIR, typedW, good, presetD))
+        assertEquals(Quality.ROUGH, GalleryRepository.qualityAfterEdit(Quality.FAIR, typedW, rough, presetD))
+        assertEquals(Quality.GOOD, GalleryRepository.qualityAfterEdit(Quality.GOOD, typedW, good, presetD))
+        assertNull("nothing measured: no badge", GalleryRepository.qualityAfterEdit(Quality.GOOD, typedW, Dimension.typed(0.4), presetD))
+    }
+
+    /** 2026-12-01 audit item 6: "Calibrated" stays while a side is measured and goes once none is. */
+    @Test
+    fun calibratedIsNotClaimedOnceEverySideIsTyped() = runTest {
+        val repo = repo()
+        val d = draft()
+        val id = repo.save(
+            ScanDraft(
+                kind = d.kind, width = d.width, height = d.height, depth = d.depth, quality = d.quality, calibrated = true,
+                deviceTier = d.deviceTier, frontJpeg = d.frontJpeg, label = d.label, arcoreVersion = d.arcoreVersion,
+            ),
+        )
+        assertTrue(repo.get(id)!!.calibrated)
+        assertTrue(repo.updateDimensions(id, widthM = 0.5))
+        assertTrue("the height is still measured", repo.get(id)!!.calibrated)
+        assertTrue(repo.updateDimensions(id, heightM = 0.7))
+        val item = repo.get(id)!!
+        assertTrue("the depth was preset", item.allEstimated)
+        assertFalse(item.calibrated)
+    }
+
+    /** 2026-12-01 audit item 11: a cutout is shared as an opaque JPEG flattened on white, never as a WebP with alpha. */
+    @Test
+    fun cutoutShareCopyIsAJpegFlattenedOnWhite() = runTest {
+        val w = 32
+        val h = 32
+        // The stored picture decodes with its top half transparent (the JVM codec has no WebP alpha: decode is stubbed).
+        val transparentTop = com.spaceview.engine.ArgbImage(w, h, IntArray(w * h) { if (it / w < 16) 0x00336699 else 0xFF336699.toInt() })
+        val codec = object : GalleryImageCodec by JvmImageCodec {
+            override fun decode(encoded: ByteArray, maxLongSide: Int): GalleryImage? = JvmImageCodec.fromPixels(transparentTop)
+        }
+        val repo = repo(codec = codec)
+        val picture = com.spaceview.engine.ArgbImage(w, h, IntArray(w * h) { 0xFF336699.toInt() })
+        val id = repo.save(
+            ScanDraft(
+                kind = ObjectKind.BOX, width = Dimension.measured(0.4, 0.005), height = Dimension.measured(0.4, 0.005),
+                depth = Dimension.measured(0.3, 0.005), quality = Quality.GOOD, calibrated = false, deviceTier = DeviceTier.NO_DEPTH,
+                frontJpeg = null, label = "Box", arcoreVersion = null, cutout = CutoutDraft(picture),
+            ),
+        )
+        val item = repo.get(id)!!
+        assertEquals(GalleryRepository.CUTOUT_PHOTO, item.photoFile!!.name)
+        val share = repo.shareCopy(id, "SpaceView-Box.webp")!!
+        assertEquals("SpaceView-Box.jpg", share.name)
+        val bytes = share.readBytes()
+        assertTrue("a JPEG", bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte())
+        val (sw, sh, argb) = JvmImageIo.decode(bytes)!!
+        assertEquals(w, sw)
+        assertEquals(h, sh)
+        fun near(p: Int, rgb: Int) = listOf(16, 8, 0).all { s -> kotlin.math.abs(((p shr s) and 0xFF) - ((rgb shr s) and 0xFF)) <= 12 }
+        assertTrue("the removed background is white", near(argb[4 * w + 16], 0xFFFFFF))
+        assertTrue("the subject is kept", near(argb[28 * w + 16], 0x336699))
+        assertTrue("the stored WebP stays for in-app use", item.photoFile.isFile)
+        // A second share reuses the copy.
+        assertEquals(share, repo.shareCopy(id, "SpaceView-Box.webp"))
+        assertEquals("a.jpg", GalleryRepository.jpegName("a.webp"))
+        assertEquals("SpaceView.jpg", GalleryRepository.jpegName("SpaceView"))
     }
 
     private fun report(name: String, item: GalleryItem) {

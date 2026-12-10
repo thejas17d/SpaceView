@@ -35,6 +35,28 @@ data class MaskStats(
  *    colour), so a renderer's bilinear filter and mipmaps never pull a dark or background colour into the edge.
  */
 object CutoutPixels {
+    /**
+     * [image] composited over the opaque colour [backgroundRgb] (0xRRGGBB): what an opaque (JPEG) rebuild of a cutout
+     * must store. Encoding the straight-alpha pixels directly turned every removed pixel black, so a cutout that no
+     * longer fitted its PNG budget came back as a black W × H panel (2026-12-01 Place audit minor).
+     */
+    fun flattenOnto(image: ArgbImage, backgroundRgb: Int): ArgbImage {
+        val br = (backgroundRgb shr 16) and 0xFF
+        val bg = (backgroundRgb shr 8) and 0xFF
+        val bb = backgroundRgb and 0xFF
+        val out = IntArray(image.argb.size) { i ->
+            val p = image.argb[i]
+            val a = p ushr 24
+            if (a == 0xFF) {
+                p
+            } else {
+                fun ch(c: Int, b: Int) = (c * a + b * (255 - a) + 127) / 255
+                (0xFF shl 24) or (ch((p shr 16) and 0xFF, br) shl 16) or (ch((p shr 8) and 0xFF, bg) shl 8) or ch(p and 0xFF, bb)
+            }
+        }
+        return ArgbImage(image.width, image.height, out)
+    }
+
     /** Confidence below this is background (alpha 0). */
     const val MASK_LOW = 0.35f
 

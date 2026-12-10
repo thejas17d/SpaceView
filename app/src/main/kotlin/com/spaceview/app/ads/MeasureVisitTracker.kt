@@ -4,26 +4,21 @@ package com.spaceview.app.ads
  * Decides **when** an interstitial may even be considered, independently of [AdPolicy]'s caps
  * (which decide **whether**). Pure Kotlin and main-thread only, so it is unit-tested on the JVM.
  *
- * Rules (docs/research/business.md §2.3, ui-ux.md §5.2, M2 review M6/minor 11):
- * - Only leaving a Measure visit in which at least one result was **saved** creates a pending
- *   chance. Leaving without saving (back from the camera-permission or ARCore gate, no tracking,
- *   nothing saved) never does.
- * - The pending chance is used by the next non-AR screen once it is RESUMED, i.e. after the
- *   navigation transition has finished and the AR screen is gone. It is used at most once and
- *   expires after [pendingTtlMillis], so it can never turn into an ad on app return.
+ * Rules (docs/research/business.md §2.3, ui-ux.md §5.2, M2 review M6/minor 11, RC2 shell audit MAJOR 2):
+ * - Only a visit in which at least one result was **saved** can lead to an interstitial. Leaving without saving
+ *   (back from the camera-permission or ARCore gate, no tracking, nothing saved) never does.
+ * - Nothing is ever "armed" for a later screen. Leaving a visit ([leaveVisit]) only answers whether something was
+ *   saved; the caller (the scan's non-AR Saved screen, on Done / Back) then decides **before** it navigates, so an ad
+ *   can never open after the next screen is already visible. Measure has no Saved / Done step and never shows one.
  * - While any AR screen is composed, interstitials are neither shown nor preloaded (the WebView
  *   and network work would compete with tracking).
  *
  * A visit is keyed by the navigation back-stack entry id, which survives activity recreation, so a
  * configuration change does not lose or duplicate the "saved this visit" flag.
  */
-class MeasureVisitTracker(
-    private val clock: () -> Long,
-    private val pendingTtlMillis: Long = DEFAULT_PENDING_TTL_MS,
-) {
+class MeasureVisitTracker {
     private var visitKey: String? = null
     private var savedThisVisit = false
-    private var pendingAtMillis: Long? = null
     private var arScreens = 0
 
     /** True while at least one AR/camera screen is composed. */
@@ -38,8 +33,6 @@ class MeasureVisitTracker(
             visitKey = key
             savedThisVisit = false
         }
-        // A new visit supersedes an unused chance from an earlier one.
-        pendingAtMillis = null
     }
 
     /** A measurement was saved. Ignored outside a Measure visit (e.g. on the calibration screen). */
@@ -48,36 +41,16 @@ class MeasureVisitTracker(
     }
 
     /**
-     * The user is leaving the Measure visit [key]. Returns true (and arms a pending chance) only if
-     * something was saved during that visit.
+     * Closes visit [key] and returns true only if something was saved during it. Arms nothing: the caller shows a
+     * capped interstitial right away (before navigating) or not at all. A [key] that is not the open visit (already
+     * closed, or a stale screen) returns false and changes nothing, so a second leave can never count twice.
      */
-    fun leaveMeasure(key: String): Boolean {
+    fun leaveVisit(key: String): Boolean {
         if (key != visitKey) return false
-        val eligible = savedThisVisit
+        val saved = savedThisVisit
         visitKey = null
         savedThisVisit = false
-        pendingAtMillis = if (eligible) clock() else null
-        return eligible
-    }
-
-    /**
-     * The user is leaving visit [key] towards a screen that must never be preceded by an ad (the scan's
-     * Saved screen → **Place in my room**, ui-ux §5.2). Closes the visit and drops any pending chance,
-     * so the next non-AR screen (the gallery item) cannot use one.
-     */
-    fun leaveWithoutAd(key: String) {
-        if (key == visitKey) {
-            visitKey = null
-            savedThisVisit = false
-        }
-        pendingAtMillis = null
-    }
-
-    /** Takes the pending chance (at most once). False when none, or when it has expired. */
-    fun consumePending(): Boolean {
-        val at = pendingAtMillis ?: return false
-        pendingAtMillis = null
-        return clock() - at in 0..pendingTtlMillis
+        return saved
     }
 
     fun arScreenEntered() {
@@ -86,10 +59,5 @@ class MeasureVisitTracker(
 
     fun arScreenLeft() {
         if (arScreens > 0) arScreens--
-    }
-
-    companion object {
-        /** Navigation's default transition is 700 ms; this leaves room for a slow device, not for an app switch. */
-        const val DEFAULT_PENDING_TTL_MS: Long = 5_000L
     }
 }

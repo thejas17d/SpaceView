@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 2026-12-01 स्कैन ऑडिट (Builder S): values/strings_rc2_scan.xml के हिंदी रूप। -->
+<resources>
+    <string name="scan_rc2_diagonal">विकर्ण</string>
+    <string name="scan_rc2_diagonal_short">विकर्ण %1$s</string>
+    <string name="scan_rc2_share_text_estimated">%1$s: %2$s — अनुमानित नाप, नापे नहीं गए (SpaceView)</string>
+</resources>

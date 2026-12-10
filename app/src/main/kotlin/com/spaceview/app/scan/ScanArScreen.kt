@@ -297,6 +297,7 @@ private fun ScanHud(
                 state.pointCount > 0 && !state.pointsTracking -> CoachingCard(message = stringResource(R.string.measure_lost))
                 coaching -> CoachingCard(title = stringResource(R.string.measure_coach_title), message = stringResource(R.string.measure_coach_move))
                 state.tracking != TrackingStatus.GOOD -> CoachingCard(message = stringResource(state.tracking.messageRes()))
+                state.provisional && !state.pendingCommit -> CoachingCard(message = stringResource(R.string.measure_confirm_size))
                 state.isComplete -> Unit
                 state.pendingCommit -> CoachingCard(message = stringResource(R.string.measure_hold_steady))
                 // W5: the box top is on the vertical plane; past 75° it is refused, and the user should step back.
@@ -454,7 +455,6 @@ private fun CommitFailure.messageRes(): Int = when (this) {
     CommitFailure.SAME_SPOT -> R.string.measure_reject_same_spot
     CommitFailure.BOX_TOP_TOO_LOW -> R.string.scan_reject_box_top
     CommitFailure.TOO_CLOSE -> R.string.measure_reject_too_close
-    CommitFailure.WARMING_UP -> R.string.measure_reject_warming_up
 }
 
 private const val TRANSIENT_MS = 3000L

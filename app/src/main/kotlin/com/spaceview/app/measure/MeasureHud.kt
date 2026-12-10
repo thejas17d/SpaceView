@@ -155,7 +155,8 @@ internal fun MeasureHud(
                     onNew = onNew,
                     onUndo = onUndo,
                 )
-                !sessionFailed -> Controls(state, onAddPoint, onUndo, onFreeze, handsFree)
+                // A calibration must never use an unsettled scale: there, "+" waits for the warm-up sweep.
+                !sessionFailed -> Controls(state, onAddPoint, onUndo, onFreeze, handsFree, waitForWarmUp = calibration is CalibrationStep.Measuring)
             }
         }
     }
@@ -197,6 +198,8 @@ private fun HintArea(
         )
         state.tracking != TrackingStatus.GOOD -> CoachingCard(message = stringResource(state.tracking.messageRes()))
         calibration == CalibrationStep.Choosing -> Unit
+        // Points placed before the warm-up sweep: the reading is provisional (wider ±) until the phone has moved.
+        state.provisional && !state.pendingCommit -> CoachingCard(message = stringResource(R.string.measure_confirm_size))
         state.isComplete -> Unit
         state.pendingCommit -> CoachingCard(message = stringResource(R.string.measure_hold_steady))
         // W10: scale warm-up first, then the range guide (too close / move back / step back).
@@ -230,7 +233,6 @@ private fun TransientMessage.messageRes(): Int = when (this) {
         CommitFailure.SAME_SPOT -> R.string.measure_reject_same_spot
         CommitFailure.BOX_TOP_TOO_LOW -> R.string.scan_reject_box_top
         CommitFailure.TOO_CLOSE -> R.string.measure_reject_too_close
-        CommitFailure.WARMING_UP -> R.string.measure_reject_warming_up
     }
     TransientMessage.FreezeUnavailable -> R.string.measure_freeze_unavailable
     TransientMessage.Saved -> R.string.measure_saved
@@ -395,6 +397,8 @@ internal fun Controls(
     onUndo: () -> Unit,
     onFreeze: () -> Unit,
     handsFree: HandsFreeUi? = null,
+    /** "+" stays off until the scale warm-up sweep is done (calibration only; a normal tap is placed at once). */
+    waitForWarmUp: Boolean = false,
 ) {
     if (handsFree != null) HandsFreeSwitch(handsFree)
     Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -403,7 +407,8 @@ internal fun Controls(
         }
         AddPointButton(
             onClick = onAddPoint,
-            enabled = state.sessionRunning && state.tracking != TrackingStatus.INITIALIZING && !state.pendingCommit,
+            enabled = state.sessionRunning && state.tracking != TrackingStatus.INITIALIZING && !state.pendingCommit &&
+                !(waitForWarmUp && state.warmingUp),
         )
         Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
             if (state.pointCount > 0) ChromeIconButton(onClick = onFreeze, description = R.string.measure_freeze) { FreezeGlyph(it) }

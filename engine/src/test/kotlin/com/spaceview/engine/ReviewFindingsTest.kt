@@ -492,21 +492,23 @@ class ReviewFindingsTest {
 
     @Test fun roundingBoundaries() {
         fun m(v: Double, pm: Double) = Measurement(v, pm / Uncertainty.K95)
-        // ±0.999 cm displays as 1.0, so the value is whole centimetres (was "45.5 cm ± 1.0").
-        assertEquals("46 cm ± 1.0", Units.format(m(0.4552, 0.00999), LengthUnit.CM).text)
-        assertEquals(1.0, Units.stepFor(0.999, LengthUnit.CM), 0.0)
+        // ±0.999 cm displays as 1.0, so the value is shown to 0.1 cm, its own last digit (2026-12-01: the metrology
+        // convention); the 0.02 cm the value moved when rounded is added to the ±, so the shown interval contains the
+        // computed one ("45.5 cm ± 1.1").
+        assertEquals("45.5 cm ± 1.1", Units.format(m(0.4552, 0.00999), LengthUnit.CM).text)
+        assertEquals(0.1, Units.stepFor(0.999, LengthUnit.CM), 1e-12)
         // ±0.0999 m displays as 0.10 → value to 0.1 m.
-        assertEquals("1.2 m ± 0.10", Units.format(m(1.2345, 0.0999), LengthUnit.M).text)
+        assertEquals("1.23 m ± 0.11", Units.format(m(1.2345, 0.0999), LengthUnit.M).text)
         // ±0.0199 m displays as 0.02 (was "0.02 m ± 0.020").
         assertEquals("0.02 m ± 0.02", Units.format(m(0.02, 0.0199), LengthUnit.M).text)
         // Still two figures when the rounded ± starts with 1.
-        assertEquals("1.23 m ± 0.015", Units.format(m(1.2345, 0.0149), LengthUnit.M).text)
+        assertEquals("1.235 m ± 0.016", Units.format(m(1.2345, 0.0149), LengthUnit.M).text)
         // Fractional inches: ±0.97 in rounds to 1, so whole inches.
-        assertEquals("24 in ± 1", Units.format(m(0.6, 0.97 * Units.METRES_PER_INCH), LengthUnit.INCH_FRACTION).text)
+        assertEquals("23 1/2 in ± 1 1/4", Units.format(m(0.6, 0.97 * Units.METRES_PER_INCH), LengthUnit.INCH_FRACTION).text)
         // Negative feet-inches carry: −11.97 in is −1′ 0″, not −0′ 12″.
-        assertEquals("-1′ 0″ ± 1″", Units.format(m(-11.97 * Units.METRES_PER_INCH, Units.METRES_PER_INCH), LengthUnit.FEET_INCHES).text)
+        assertEquals("-1′ 0″ ± 1 1/4″", Units.format(m(-11.97 * Units.METRES_PER_INCH, Units.METRES_PER_INCH), LengthUnit.FEET_INCHES).text)
         assertEquals("-1′ 0″", Units.feetInchesText(-12.0))
         // Areas use the same rule: ±0.0999 m² → 0.10.
-        assertEquals("1.2 m² ± 0.10", Units.formatArea(m(1.2345, 0.0999), AreaUnit.M2))
+        assertEquals("1.23 m² ± 0.11", Units.formatArea(m(1.2345, 0.0999), AreaUnit.M2))
     }
 }

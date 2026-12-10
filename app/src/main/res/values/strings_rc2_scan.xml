@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 2026-12-01 Scan → Review → Save → Gallery → Share audit (Builder S). Every key also lives in
+     values-hi/strings_rc2_scan.xml. -->
+<resources>
+    <!-- Item 5: a frame's diagonal (a TV keeps "Outer diagonal (incl. bezel)"). -->
+    <string name="scan_rc2_diagonal">Diagonal</string>
+    <string name="scan_rc2_diagonal_short">%1$s diagonal</string>
+    <!-- Item 6: share text when no size is measured any more (every size typed or preset). -->
+    <string name="scan_rc2_share_text_estimated">%1$s: %2$s — estimated sizes, not measured (SpaceView)</string>
+</resources>

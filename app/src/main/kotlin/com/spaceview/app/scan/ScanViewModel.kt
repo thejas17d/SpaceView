@@ -75,6 +75,15 @@ interface ScanStore {
     suspend fun save(draft: ScanDraft): Long
     suspend fun get(id: Long): GalleryItem?
     suspend fun shareCopy(id: Long, fileName: String): File?
+
+    /**
+     * Stores the scan under [token] (2026-12-01 audit item 9), so [savedId] can find it after a process death;
+     * throws when nothing could be saved.
+     */
+    suspend fun save(draft: ScanDraft, token: String): Long = save(draft)
+
+    /** The id a save under [token] stored, or null when it never reached the gallery (or can't be read). */
+    suspend fun savedId(token: String): Long? = null
 }
 
 /**
@@ -93,22 +102,40 @@ interface ReviewPhotoStore {
 /**
  * [ReviewPhotoStore] in a cache directory (one file per capture). Never throws. Every operation holds one lock, so a
  * slow write and a remove of the same key never interleave (PLAN v3.1 gate v9).
+ *
+ * 2026-12-01 audit item 8: a photo is written to a temp file, synced, then renamed over its name, so a process death
+ * mid-write never leaves a truncated photo under the real name; and [get] treats a file that is not a whole JPEG (no
+ * FF D8 start or FF D9 end marker) as missing, so a damaged photo reads as "lost", never as a half-grey picture.
  */
 class FileReviewPhotoStore(private val dir: File) : ReviewPhotoStore {
     private fun file(key: String) = File(dir, key.filter { it.isLetterOrDigit() || it == '-' } + ".jpg")
 
     @Synchronized
     override fun put(key: String, jpeg: ByteArray) {
+        val target = file(key)
+        val tmp = File(dir, target.name + ".tmp")
         runCatching {
             dir.mkdirs()
-            // Only the current capture is ever needed: drop older ones (a crash may have left some).
+            // Only the current capture is ever needed: drop older ones (a crash may have left some, or a .tmp).
             dir.listFiles()?.forEach { it.delete() }
-            file(key).writeBytes(jpeg)
-        }
+            java.io.FileOutputStream(tmp).use { out ->
+                out.write(jpeg)
+                out.fd.sync()
+            }
+            // rename(2) replaces atomically on Android; the delete fallback is only for hosts that refuse to replace.
+            if (!tmp.renameTo(target) && !(target.delete() && tmp.renameTo(target))) throw java.io.IOException("Cannot write $target")
+        }.onFailure { tmp.delete() }
     }
 
     @Synchronized
-    override fun get(key: String): ByteArray? = runCatching { file(key).takeIf { it.isFile }?.readBytes() }.getOrNull()
+    override fun get(key: String): ByteArray? =
+        runCatching { file(key).takeIf { it.isFile }?.readBytes()?.takeIf { isCompleteJpeg(it) } }.getOrNull()
+
+    companion object {
+        /** A whole JPEG: starts with SOI (FF D8) and ends with EOI (FF D9). */
+        fun isCompleteJpeg(b: ByteArray): Boolean =
+            b.size >= 4 && b[0] == 0xFF.toByte() && b[1] == 0xD8.toByte() && b[b.size - 2] == 0xFF.toByte() && b[b.size - 1] == 0xD9.toByte()
+    }
 
     @Synchronized
     override fun remove(key: String) {
@@ -131,6 +158,8 @@ class EditorPhoto(val image: ImageBitmap, val turns: QuarterTurns, val corners: 
 /** [ScanStore] on the real gallery. */
 class GalleryScanStore(private val gallery: GalleryRepository) : ScanStore {
     override suspend fun save(draft: ScanDraft): Long = gallery.save(draft)
+    override suspend fun save(draft: ScanDraft, token: String): Long = gallery.save(draft, token)
+    override suspend fun savedId(token: String): Long? = gallery.findSavedId(token)
     override suspend fun get(id: Long): GalleryItem? = gallery.get(id)
     override suspend fun shareCopy(id: Long, fileName: String): File? = gallery.shareCopy(id, fileName)
 }
@@ -189,7 +218,19 @@ data class ScanUiState(
     val cornersRefused: Boolean = false,
     /** The Review came back after the app was closed by the system; the photo may be missing. */
     val restored: Boolean = false,
+    /**
+     * The restored Review had a camera photo (a kept-photo key existed). False after "Skip photo": then nothing was
+     * lost (2026-12-01 audit item 7).
+     */
+    val hadPhoto: Boolean = false,
 ) {
+    /**
+     * Say "the photo was lost" only when a restored Review had a photo that did not come back (audit item 7); a Review
+     * that skipped the photo just shows "No photo".
+     */
+    val photoLost: Boolean get() = restored && hadPhoto && photo == null && !photoBusy
+
+
     /** The corners are the user's ("Adjust corners"), not the automatic ones. */
     val cornersAdjusted: Boolean get() = adjustedCorners != null
 
@@ -247,6 +288,13 @@ class ScanViewModel(
     @Volatile private var photoKey: String? = savedState.get<String>(KEY_PHOTO)
     @Volatile private var snapper: CornerSnap? = null
 
+    /**
+     * 2026-12-01 audit item 9: the token of the save that is running, kept in [savedState]. The gallery commits a save
+     * to its end even when this process is about to die, so a token found on restore means "that save may have
+     * landed": it is looked up ([resolveSaveToken]) before Save is offered again.
+     */
+    @Volatile private var saveToken: String? = savedState.get<String>(KEY_SAVE_TOKEN)
+
     private val _state = MutableStateFlow(restore())
     val state: StateFlow<ScanUiState> = _state.asStateFlow()
 
@@ -259,6 +307,8 @@ class ScanViewModel(
 
     init {
         _state.value.savedId?.let { loadSavedItem(it) }
+        // Audit item 9: a save was running when the process died; find out whether it landed before offering Save.
+        saveToken?.let { token -> if (_state.value.savedId == null && _state.value.kind != null) resolveSaveToken(token) else clearSaveToken() }
         if (_state.value.restored) restorePhoto()
         // Gate v8: the kept photo is not deleted in onCleared (that also runs for "Don't keep activities", whose
         // Review then comes back): stale photos of Reviews that ended without save or discard go here instead.
@@ -274,10 +324,43 @@ class ScanViewModel(
         val review = if (kind != null && savedId == null && savedState.get<String>(KEY_STEP) == ScanStep.REVIEW.name) restoreReview(kind) else null
         return when {
             kind != null && savedId != null -> ScanUiState(step = ScanStep.SAVED, kind = kind, savedId = savedId)
-            review != null -> review
+            // Audit item 9: Save stays blocked ("saving") until the interrupted save is looked up.
+            review != null -> if (saveToken != null) review.copy(saving = true) else review
             kind != null -> ScanUiState(step = ScanStep.OUTLINE, kind = kind)
             else -> ScanUiState()
         }
+    }
+
+    /**
+     * Audit item 9: after a process death during a save, the gallery is asked whether the save under [token] landed.
+     * Yes: the flow goes to Saved with that item (no second Save, so no duplicate). No (or unreadable): Save is
+     * offered again. `onScanSaved` is not called here: the old process may already have counted the scan, and a
+     * missed count only means one ad chance fewer, never an extra one.
+     */
+    private fun resolveSaveToken(token: String) {
+        viewModelScope.launch {
+            val id = try {
+                store.savedId(token)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            }
+            if (saveToken != token) return@launch
+            clearSaveToken()
+            if (id != null && _state.value.savedId == null) {
+                dropPhoto()
+                setState { it.copy(saving = false, saveFailed = false, galleryFull = false, savedId = id, step = ScanStep.SAVED) }
+                loadSavedItem(id)
+            } else {
+                setState { it.copy(saving = false) }
+            }
+        }
+    }
+
+    private fun clearSaveToken() {
+        saveToken = null
+        savedState[KEY_SAVE_TOKEN] = null
     }
 
     /**
@@ -310,6 +393,8 @@ class ScanViewModel(
             cutoutUndone = savedState.get<Boolean>(KEY_CUTOUT_UNDONE) ?: false,
             photoBusy = hasPhoto,
             restored = true,
+            // Audit item 7: only a Review that had a photo can have lost it ("Skip photo" leaves no key).
+            hadPhoto = photoKey != null,
         )
     }
 
@@ -332,6 +417,7 @@ class ScanViewModel(
         savedState[KEY_CUTOUT_UNDONE] = s.cutoutUndone
         savedState[KEY_CAMERA] = camera?.let { ReviewSnapshot.encodeCamera(it) }
         savedState[KEY_PHOTO] = photoKey
+        savedState[KEY_SAVE_TOKEN] = saveToken
     }
 
     fun chooseKind(kind: ObjectKind) {
@@ -414,6 +500,8 @@ class ScanViewModel(
             val bitmap = withContext(Dispatchers.Default) {
                 runCatching { ps.get(key)?.let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) } }.getOrNull()
             }
+            // The Review may have ended meanwhile (an interrupted save that had landed, audit item 9): nothing to show.
+            if (_state.value.step != ScanStep.REVIEW || photoKey != key) return@launch
             if (bitmap == null) {
                 _state.update { it.copy(photoBusy = false, canAdjustCorners = false) }
                 return@launch
@@ -464,20 +552,58 @@ class ScanViewModel(
             setState { it.copy(photo = shown, removingBackground = !flat && segmenter != null) }
             jpeg?.let { suggestName(it) }
             val choice = withContext(Dispatchers.Default) {
-                val pixels = IntArray(rectified.width * rectified.height)
-                rectified.getPixels(pixels, 0, rectified.width, 0, 0, rectified.width, rectified.height)
-                val rect = ArgbImage(rectified.width, rectified.height, pixels)
-                val mask = if (flat || segmenter == null) null else withTimeoutOrNull(SEGMENT_TIMEOUT_MS) { segmenter.mask(rectified) }
-                val choice = CutoutMaker.choose(rect, flat, mask)
-                val cut = choice.cutout?.let { img ->
-                    runCatching { Bitmap.createBitmap(img.argb, img.width, img.height, Bitmap.Config.ARGB_8888).asImageBitmap() }.getOrNull()
+                // 2026-12-01 audit item 10: out of memory never crashes. Without the rectangle's pixels nothing can be
+                // stored, so the photo is dropped (null below); after that, the rectangle is kept (NOT_AVAILABLE).
+                val rect = try {
+                    val pixels = IntArray(rectified.width * rectified.height)
+                    rectified.getPixels(pixels, 0, rectified.width, 0, 0, rectified.width, rectified.height)
+                    ArgbImage(rectified.width, rectified.height, pixels)
+                } catch (e: OutOfMemoryError) {
+                    null
                 }
-                // A cutout that can't be shown is not saved either (what the Review shows is what is stored).
-                if (choice.cutout != null && cut == null) CutoutChoice(rect, null, CutoutStatus.NOT_AVAILABLE) to null else choice to cut
+                if (rect == null) {
+                    null
+                } else {
+                    val keepRectangle = CutoutChoice(rect, null, if (flat) CutoutStatus.FLAT else CutoutStatus.NOT_AVAILABLE)
+                    try {
+                        cutoutOf(rect, rectified, flat)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        warn("Cutout not made: ${e.message}")
+                        keepRectangle to null
+                    } catch (e: OutOfMemoryError) {
+                        keepRectangle to null
+                    }
+                }
+            }
+            if (choice == null) {
+                // What the Review shows is what is stored: no pixels to store, so no photo is shown either.
+                rectangleBitmap = null
+                setState { it.copy(photo = null, photoBusy = false, photoFailed = true, removingBackground = false) }
+                return@launch
             }
             onPictures(choice.first, shown, choice.second)
             if (keepUndone && _state.value.hasCutout) setCutoutUndone(true)
         }
+    }
+
+    /** The segmentation and cutout of the straightened photo (Box / Other), and the cutout as a bitmap to show. */
+    private suspend fun cutoutOf(rect: ArgbImage, rectified: Bitmap, flat: Boolean): Pair<CutoutChoice, ImageBitmap?> {
+        val seg = segmenter
+        val mask = if (flat || seg == null) null else withTimeoutOrNull(SEGMENT_TIMEOUT_MS) { seg.mask(rectified) }
+        val choice = CutoutMaker.choose(rect, flat, mask)
+        val cut = choice.cutout?.let { img ->
+            try {
+                Bitmap.createBitmap(img.argb, img.width, img.height, Bitmap.Config.ARGB_8888).asImageBitmap()
+            } catch (e: Exception) {
+                null
+            } catch (e: OutOfMemoryError) {
+                null
+            }
+        }
+        // A cutout that can't be shown is not saved either (what the Review shows is what is stored).
+        return if (choice.cutout != null && cut == null) CutoutChoice(rect, null, CutoutStatus.NOT_AVAILABLE) to null else choice to cut
     }
 
     // ---- "Adjust corners" (PLAN v3.1 W8) ----
@@ -519,7 +645,9 @@ class ScanViewModel(
     fun snapCorner(corners: FloatArray, k: Int): com.spaceview.app.scan.imaging.SnappedCorner? {
         if (corners.size != 8 || k !in 0..3) return null
         fun at(i: Int) = corners[2 * ((i + 4) % 4)] to corners[2 * ((i + 4) % 4) + 1]
-        return snapper?.snap(corners[2 * k], corners[2 * k + 1], prev = at(k - 1), next = at(k + 1))
+        // 2026-12-01 audit item 13: the corners are in the camera's continuous pixel frame (as the projected auto
+        // corners and the intrinsics are); snapContinuous converts to and from the snapper's centre-at-integer frame.
+        return snapper?.snapContinuous(corners[2 * k], corners[2 * k + 1], prev = at(k - 1), next = at(k + 1))
     }
 
     /**
@@ -539,7 +667,9 @@ class ScanViewModel(
             return
         }
         val sigma = snapSigmaPx?.takeIf { it.size == 4 }?.copyOf()
-        val adjusted = CornerAdjust.outline(auto, corners, cam, s.tier, sigma, autoCorners)
+        // 2026-12-01 audit item 14: a mirrored corner order would measure W and H swapped; refused like an
+        // unmeasurable outline (the geometry check accepts either winding).
+        val adjusted = if (sameWinding(corners, autoCorners)) CornerAdjust.outline(auto, corners, cam, s.tier, sigma, autoCorners) else null
         if (adjusted == null) {
             _state.update { it.copy(cornersRefused = true) }
             return
@@ -554,6 +684,8 @@ class ScanViewModel(
         val auto = s.autoOutline ?: return null
         val cam = camera ?: return null
         if (corners.size != 8) return null
+        // Audit item 14: what Done would refuse is "not measurable" for TalkBack too.
+        if (s.autoCorners?.let { sameWinding(corners, it) } == false) return null
         val o = CornerAdjust.outline(auto, corners, cam, s.tier, null, s.autoCorners) ?: return null
         return o.width.value to o.height.value
     }
@@ -642,6 +774,9 @@ class ScanViewModel(
         val kind = s.kind ?: return
         val values = s.values ?: return
         if (s.saving || s.savedId != null || s.photoBusy || !values.isSavable) return
+        // Audit item 9: the token is in the saved state before the gallery can commit anything.
+        val token = java.util.UUID.randomUUID().toString()
+        saveToken = token
         setState { it.copy(saving = true, saveFailed = false, galleryFull = false) }
         val draft = ScanDraftBuilder.draft(
             kind, values, CutoutDraft(chosenPicture(s)), ScanDraftBuilder.label(s.label, suggestedLabel), s.tier, arcoreVersion(), s.handsFree,
@@ -649,17 +784,23 @@ class ScanViewModel(
         viewModelScope.launch {
             if (!canSave()) {
                 // Gallery full on Free: keep everything (values, edits, name, photo) for Upgrade then Save.
+                saveToken = null
                 setState { it.copy(saving = false, galleryFull = true) }
                 return@launch
             }
             val id = try {
-                store.save(draft)
+                store.save(draft, token)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 warn("Scan not saved: ${e.message}")
                 null
+            } catch (e: OutOfMemoryError) {
+                // 2026-12-01 audit item 10: encoding a large picture can run out of memory; report it, never crash.
+                warn("Scan not saved: out of memory")
+                null
             }
+            saveToken = null
             if (id == null) {
                 setState { it.copy(saving = false, saveFailed = true) }
                 return@launch
@@ -763,6 +904,9 @@ class ScanViewModel(
         private const val KEY_HANDS_FREE = "scan_hands_free"
         private const val KEY_CUTOUT_UNDONE = "scan_cutout_undone"
         private const val KEY_PHOTO = "scan_photo_key"
+
+        /** 2026-12-01 audit item 9: the running save's token (see [saveToken]). */
+        private const val KEY_SAVE_TOKEN = "scan_save_token"
 
         /** Long side of the straightened photo (the gallery re-encodes it within its size budget). */
         const val PHOTO_LONG_SIDE = 1024

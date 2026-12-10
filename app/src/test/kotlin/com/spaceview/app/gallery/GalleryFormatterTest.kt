@@ -80,7 +80,48 @@ class GalleryFormatterTest {
         val detail = GalleryFormatter.diagonalDetail(tv, UnitPreference.AUTO)!!
         assertEquals(LengthUnit.INCH_DECIMAL, detail.primary.unit)
         assertTrue(detail.primary.plusMinus != null)
-        assertNull(GalleryFormatter.diagonalShort(frame, UnitPreference.AUTO))
+    }
+
+    /**
+     * 2026-12-01 audit item 5: a frame's diagonal is shown in the gallery and the share text too (the Review showed it),
+     * with the same value and the same fully correlated ± as the Review's; boxes still have none.
+     */
+    @Test
+    fun frameShowsItsDiagonalWithTheReviewsBound() {
+        val (m, estimate) = GalleryFormatter.diagonal(frame)
+        assertFalse(estimate)
+        val review = com.spaceview.app.scan.ScanDraftBuilder.diagonalOf(frame.width, frame.height)
+        assertEquals(review.meters, m.value, 1e-12)
+        assertEquals(review.bound95, m.bound95, 1e-9)
+        val detail = GalleryFormatter.diagonalDetail(frame, UnitPreference.AUTO)!!
+        assertNotNull(detail.primary.plusMinus)
+        assertEquals("a frame's diagonal reads like its sides", GalleryFormatter.contextFor(ObjectKind.FRAME), GalleryFormatter.diagonalContext(ObjectKind.FRAME))
+        assertEquals(GalleryFormatter.primaryUnit(ObjectKind.FRAME, UnitPreference.AUTO), detail.primary.unit)
+        val short = GalleryFormatter.diagonalShort(frame, UnitPreference.AUTO)!!
+        assertFalse(short, short.startsWith("~"))
+        assertTrue(GalleryFormatter.diagonalShort(frame.copy(width = Dimension.typed(0.46)), UnitPreference.AUTO)!!.startsWith("~"))
+        assertNull(GalleryFormatter.diagonalDetail(frame.copy(width = Dimension.typed(0.46)), UnitPreference.AUTO)!!.primary.plusMinus)
+        val box = item(ObjectKind.BOX, Dimension(0.5, 0.01, false), Dimension(0.4, 0.01, false), Dimension(0.3, 0.01, false))
+        assertNull(GalleryFormatter.diagonalShort(box, UnitPreference.AUTO))
+        assertNull(GalleryFormatter.diagonalDetail(box, UnitPreference.AUTO))
+    }
+
+    /** 2026-12-01 audit item 4: the picture is drawn at the item's W:H, not clamped to 0.2–5. */
+    @Test
+    fun pictureAspectIsTheItemsWidthOverHeightUnclamped() {
+        assertEquals(0.457f / 0.610f, GalleryFormatter.pictureAspect(frame)!!, 1e-6f)
+        assertEquals(8f, GalleryFormatter.pictureAspect(Dimension.typed(2.0), Dimension.measured(0.25, 0.01))!!, 1e-6f)
+        assertEquals(0.05f, GalleryFormatter.pictureAspect(Dimension.typed(0.05), Dimension.measured(1.0, 0.01))!!, 1e-6f)
+        assertNull(GalleryFormatter.pictureAspect(Dimension.typed(0.5), Dimension.typed(0.0)))
+        assertNull(GalleryFormatter.pictureAspect(Dimension.typed(Double.NaN), Dimension.typed(1.0)))
+    }
+
+    /** 2026-12-01 audit item 6: the share text may say "measured" only while a side is measured. */
+    @Test
+    fun measuredIsClaimedOnlyWhileASideIsMeasured() {
+        assertTrue(GalleryFormatter.claimsMeasured(frame))
+        assertTrue(GalleryFormatter.claimsMeasured(frame.copy(width = Dimension.typed(0.46))))
+        assertFalse(GalleryFormatter.claimsMeasured(frame.copy(width = Dimension.typed(0.46), height = Dimension.typed(0.61))))
     }
 
     @Test
@@ -209,9 +250,11 @@ class GalleryFormatterTest {
     fun cardAndDetailState() {
         val card = GalleryViewModel.toCard(frame, UnitPreference.AUTO)
         assertEquals("18 × 24 × ~1 in", card.dimsText)
-        assertNull(card.diagonalText)
+        assertNotNull("frames show their diagonal too (audit item 5)", card.diagonalText)
         val state = GalleryItemViewModel.toState(frame, UnitPreference.METRIC)
-        assertEquals(3, state.rows.size)
+        assertEquals(4, state.rows.size)
+        assertEquals(DimensionRow.Which.DIAGONAL, state.rows[3].which)
+        assertNotNull(state.rows[3].formatted.primary.plusMinus)
         assertTrue(state.rows[2].isEstimate)
         assertEquals("45.7 cm ± 0.5", state.rows[0].formatted.primary.text)
         assertNull(state.rows[2].formatted.primary.plusMinus)
@@ -225,5 +268,7 @@ class GalleryFormatterTest {
         assertEquals("SpaceView-Caf-frame.jpg", GalleryShare.fileName("Café frame"))
         assertEquals("SpaceView.jpg", GalleryShare.fileName("फ़्रेम"))
         assertEquals("SpaceView-a-b.jpg", GalleryShare.fileName("a/../b"))
+        // 2026-12-01 audit item 11: a cutout is shared as a JPEG flattened on white, so its name ends in .jpg too.
+        assertEquals("SpaceView-Chair.jpg", GalleryShare.fileName("Chair", File("cutout.webp")))
     }
 }

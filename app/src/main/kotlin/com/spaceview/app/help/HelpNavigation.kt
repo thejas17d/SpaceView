@@ -5,6 +5,8 @@ import androidx.navigation.NavGraphBuilder
 import androidx.navigation.compose.composable
 import com.spaceview.app.about.AboutScreen
 import com.spaceview.app.ads.NonArScreenAdEffect
+import com.spaceview.app.nav.ifResumed
+import com.spaceview.app.nav.popFrom
 
 /** Routes for Help and About (M5). */
 object HelpRoutes {
@@ -17,15 +19,16 @@ object HelpRoutes {
  * after-save ad and review hand-off like every other non-AR screen ([NonArScreenAdEffect]).
  */
 fun NavGraphBuilder.helpAndAboutDestinations(navController: NavController) {
-    composable(HelpRoutes.HELP) {
+    // Double-tap guards (RC2 shell audit MAJOR 3, see NavGuard).
+    composable(HelpRoutes.HELP) { entry ->
         NonArScreenAdEffect()
-        HelpScreen(onBack = { navController.popBackStack() })
+        HelpScreen(onBack = { navController.popFrom(entry) })
     }
-    composable(HelpRoutes.ABOUT) {
+    composable(HelpRoutes.ABOUT) { entry ->
         NonArScreenAdEffect()
         AboutScreen(
-            onBack = { navController.popBackStack() },
-            onOpenPrivacySummary = { navController.openHelp() },
+            onBack = { navController.popFrom(entry) },
+            onOpenPrivacySummary = { entry.ifResumed { navController.openHelp() } },
         )
     }
 }

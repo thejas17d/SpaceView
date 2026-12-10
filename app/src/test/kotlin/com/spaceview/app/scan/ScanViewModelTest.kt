@@ -42,7 +42,9 @@ class ScanViewModelTest {
         val saved = ArrayList<ScanDraft>()
         var gate: CompletableDeferred<Unit>? = null
         var failNext = false
+        var oomNext = false
         val gets = ArrayList<Long>()
+        val tokens = HashMap<String, Long>()
 
         override suspend fun save(draft: ScanDraft): Long {
             gate?.await()
@@ -50,9 +52,17 @@ class ScanViewModelTest {
                 failNext = false
                 throw IOException("disk full")
             }
+            if (oomNext) {
+                oomNext = false
+                throw OutOfMemoryError("test")
+            }
             saved += draft
             return 40L + saved.size
         }
+
+        override suspend fun save(draft: ScanDraft, token: String): Long = save(draft).also { tokens[token] = it }
+
+        override suspend fun savedId(token: String): Long? = tokens[token]
 
         override suspend fun get(id: Long): GalleryItem? {
             gets += id
@@ -197,13 +207,138 @@ class ScanViewModelTest {
         assertTrue(photos.files.isEmpty())
         val file = java.io.File.createTempFile("review", "dir").apply { delete(); mkdirs() }
         val disk = FileReviewPhotoStore(file)
-        disk.put("a-1", byteArrayOf(1, 2)); disk.put("b-2", byteArrayOf(3))
+        disk.put("a-1", jpeg(1, 2)); disk.put("b-2", jpeg(3))
         assertNull("put keeps only the newest", disk.get("a-1"))
         disk.prune("b-2")
-        assertEquals(1, disk.get("b-2")!!.size)
+        assertArrayEquals(jpeg(3), disk.get("b-2")!!)
         disk.prune(null)
         assertNull(disk.get("b-2"))
         file.deleteRecursively()
+    }
+
+    /** A minimal whole JPEG: SOI, [body], EOI (2026-12-01 audit item 8: the store keeps only whole JPEGs). */
+    private fun jpeg(vararg body: Int) =
+        byteArrayOf(0xFF.toByte(), 0xD8.toByte()) + ByteArray(body.size) { body[it].toByte() } + byteArrayOf(0xFF.toByte(), 0xD9.toByte())
+
+    /** 2026-12-01 audit item 8: the kept photo is written atomically; a truncated file reads as missing. */
+    @Test
+    fun keptPhotoIsWholeOrMissing() {
+        val dir = java.io.File.createTempFile("review", "dir").apply { delete(); mkdirs() }
+        val disk = FileReviewPhotoStore(dir)
+        val photo = jpeg(1, 2, 3)
+        disk.put("k-1", photo)
+        assertArrayEquals(photo, disk.get("k-1")!!)
+        assertEquals("no temp file left behind", listOf("k-1.jpg"), dir.list()!!.toList())
+        // A write cut short (no FF D9 end marker) is treated as missing, never shown as a damaged photo.
+        java.io.File(dir, "k-1.jpg").writeBytes(photo.copyOf(photo.size - 1))
+        assertNull(disk.get("k-1"))
+        assertFalse(FileReviewPhotoStore.isCompleteJpeg(byteArrayOf(1, 2, 3, 4)))
+        assertTrue(FileReviewPhotoStore.isCompleteJpeg(photo))
+        // A stale temp file from a write that died is cleared by the next put.
+        java.io.File(dir, "k-0.jpg.tmp").writeBytes(byteArrayOf(9))
+        disk.put("k-2", photo)
+        assertEquals(listOf("k-2.jpg"), dir.list()!!.toList())
+        dir.deleteRecursively()
+    }
+
+    /** 2026-12-01 audit item 7: "photo lost" only when the restored Review had a photo; after "Skip photo" it had none. */
+    @Test
+    fun restoredReviewSaysPhotoLostOnlyWhenThereWasAPhoto() {
+        val h = SavedStateHandle()
+        atReview(vm(h)) // "Skip photo"
+        val skipped = vm(h, MemoryPhotos()).state.value
+        assertTrue(skipped.restored)
+        assertFalse(skipped.hadPhoto)
+        assertFalse("nothing was lost", skipped.photoLost)
+        // A Review that had a photo whose kept copy did not survive.
+        h["scan_photo_key"] = "k-gone"
+        val lost = vm(h, MemoryPhotos()).state.value
+        assertTrue(lost.hadPhoto)
+        assertTrue(lost.photoLost)
+    }
+
+    /** 2026-12-01 audit item 9: the process dies while the gallery commits; the restored flow shows Saved, not Save again. */
+    @Test
+    fun processDeathMidSaveRestoresSavedInsteadOfADuplicate() {
+        fun snapshot(h: SavedStateHandle) = SavedStateHandle(h.keys().associateWith { h.get<Any>(it) })
+        val handle = SavedStateHandle()
+        val v = atReview(vm(handle))
+        store.gate = CompletableDeferred()
+        v.save("Frame")
+        assertTrue(v.state.value.saving)
+        // What the system kept when it killed the process: the save's token, no saved id yet.
+        val killed = snapshot(handle)
+        assertTrue(killed.get<String>("scan_save_token") != null)
+        assertNull(killed.get<Long>("scan_saved_id"))
+        store.gate!!.complete(Unit) // the gallery commits the row to its end
+        assertEquals(1, store.saved.size)
+        val restored = vm(killed)
+        assertEquals(ScanStep.SAVED, restored.state.value.step)
+        assertEquals(41L, restored.state.value.savedId)
+        assertFalse(restored.state.value.saving)
+        assertNull("the token is used up", killed.get<String>("scan_save_token"))
+        restored.save("Frame")
+        assertEquals("no duplicate item", 1, store.saved.size)
+
+        // A save that never reached the gallery: the Review comes back and Save works again.
+        val h2 = SavedStateHandle()
+        val w = atReview(vm(h2))
+        store.gate = CompletableDeferred()
+        w.save("Frame")
+        val lostSave = snapshot(h2)
+        val back = vm(lostSave)
+        assertEquals(ScanStep.REVIEW, back.state.value.step)
+        assertFalse("Save is offered again", back.state.value.saving)
+        store.gate!!.complete(Unit) // (lets the first view model's save finish)
+        back.save("Frame")
+        assertEquals(ScanStep.SAVED, back.state.value.step)
+        assertEquals(3, store.saved.size)
+    }
+
+    /** 2026-12-01 audit item 10: running out of memory while saving is reported, never a crash; Save works again. */
+    @Test
+    fun outOfMemoryWhileSavingIsReported() {
+        val v = atReview()
+        store.oomNext = true
+        v.save("Frame")
+        assertTrue(v.state.value.saveFailed)
+        assertFalse(v.state.value.saving)
+        assertEquals(ScanStep.REVIEW, v.state.value.step)
+        assertNull(v.state.value.savedId)
+        v.save("Frame")
+        assertEquals(ScanStep.SAVED, v.state.value.step)
+    }
+
+    /** 2026-12-01 audit item 14: corners in mirrored order (W and H would swap) are refused like unmeasurable ones. */
+    @Test
+    fun mirroredCornerOrderIsRefused() {
+        val frame = listOf(Vec3(-0.3, 1.4, 0.0), Vec3(0.3, 1.4, 0.0), Vec3(0.3, 1.0, 0.0), Vec3(-0.3, 1.0, 0.0))
+        val cam = com.spaceview.engine.CaptureCamera(
+            com.spaceview.engine.Pose(Vec3(0.0, 1.2, 1.5)), com.spaceview.engine.CameraIntrinsics(500.0, 500.0, 320.0, 240.0), 640, 480,
+        )
+        fun m(v: Double, b: Double) = Measurement(v, b / Uncertainty.K95)
+        val measured = ScanOutline(
+            ScanShape.FLAT, m(0.6, 0.012), m(0.4, 0.011), null, m(0.72, 0.013), Quality.FAIR, false, true,
+            FrontFace(frame, Vec3.UNIT_Z), FaceChoice(0, Vec3.UP, Vec3.UNIT_Z),
+        )
+        val auto = FloatArray(8).also { out ->
+            frame.forEachIndexed { k, p -> com.spaceview.engine.FaceReprojection.project(p, cam)!!.let { out[2 * k] = it[0].toFloat(); out[2 * k + 1] = it[1].toFloat() } }
+        }
+        val v = vm()
+        v.chooseKind(ObjectKind.FRAME)
+        v.onOutline(measured, null, DeviceTier.NO_DEPTH)
+        v.onCapture(auto, cam)
+        // TL, BL, BR, TR: the same convex quad walked the other way round.
+        val mirrored = floatArrayOf(auto[0], auto[1], auto[6], auto[7], auto[4] + 2f, auto[5], auto[2] + 2f, auto[3])
+        assertNull("TalkBack hears 'not measurable'", v.previewCorners(mirrored))
+        v.applyCorners(mirrored)
+        assertTrue(v.state.value.cornersRefused)
+        assertFalse(v.state.value.cornersAdjusted)
+        assertEquals(0.6, v.state.value.outline!!.width.value, 0.0)
+        // The same drag in the right order is measured.
+        v.applyCorners(auto.copyOf().also { it[2] += 2f; it[4] += 2f })
+        assertTrue(v.state.value.cornersAdjusted)
+        assertFalse(v.state.value.cornersRefused)
     }
 
     private val rect = ArgbImage(4, 3, IntArray(12) { 0xFF336699.toInt() })

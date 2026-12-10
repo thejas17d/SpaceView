@@ -19,10 +19,10 @@ import com.spaceview.engine.Vec3
 object ReviewSnapshot {
     private const val NONE = Double.NaN
 
-    /** [ScanOutline] → numbers (version 1). */
+    /** [ScanOutline] → numbers (version 2: version 1 plus the extra scale σ at the end). */
     fun encodeOutline(o: ScanOutline): DoubleArray {
         val out = ArrayList<Double>(64)
-        out += 1.0 // version
+        out += 2.0 // version (2: + the extra scale σ at the end)
         out += o.shape.ordinal.toDouble()
         fun m(x: Measurement?) { out += x?.value ?: NONE; out += x?.sigma ?: NONE }
         fun v(p: Vec3) { out += p.x; out += p.y; out += p.z }
@@ -34,12 +34,15 @@ object ReviewSnapshot {
         v(o.face.normal)
         out += o.choice.edge.toDouble()
         v(o.choice.up); v(o.choice.towards)
+        out += o.extraScaleSigmaRel
         return out.toDoubleArray()
     }
 
     /** Numbers → [ScanOutline]; null for anything malformed (the Review then starts over, as before W8). */
     fun decodeOutline(a: DoubleArray?): ScanOutline? = runCatching {
-        if (a == null || a.size != OUTLINE_SIZE || a[0] != 1.0) return null
+        // Version 1 (before 2026-12-01) has no extra scale σ; version 2 appends it.
+        val v2 = a != null && a.size == OUTLINE_SIZE + 1 && a[0] == 2.0
+        if (a == null || !(v2 || (a.size == OUTLINE_SIZE && a[0] == 1.0))) return null
         var i = 1
         fun next() = a[i++]
         fun m(): Measurement? { val value = next(); val sigma = next(); return if (value.isNaN()) null else Measurement(value, sigma) }
@@ -53,7 +56,8 @@ object ReviewSnapshot {
         val normal = v()
         val edge = next().toInt()
         val up = v(); val towards = v()
-        ScanOutline(shape, w, h, d, diag, quality, calibrated, consistent, FrontFace(corners, normal), FaceChoice(edge, up, towards))
+        val extra = if (v2) next().takeIf { it.isFinite() && it >= 0 } ?: 0.0 else 0.0
+        ScanOutline(shape, w, h, d, diag, quality, calibrated, consistent, FrontFace(corners, normal), FaceChoice(edge, up, towards), extra)
     }.getOrNull()
 
     /** [CaptureCamera] → 13 numbers. */

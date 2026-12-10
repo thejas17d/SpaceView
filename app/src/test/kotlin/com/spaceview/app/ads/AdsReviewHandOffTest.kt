@@ -59,17 +59,17 @@ class AdsReviewHandOffTest {
     }
 
     @Test
-    fun `an owed interstitial keeps the prompt away until it has closed`() = runTest {
+    fun `an interstitial being decided at Done keeps the prompt away until it has closed`() = runTest {
         val ads = manager()
         ads.start(activity)
         advanceUntilIdle()
         ads.onMeasureEntered("v")
         ads.recordCompletedScan()
-        ads.onMeasureLeaving("v")
-        ads.onNonArScreenResumed(activity)
-        // The prompt asks right after this call, on the same resume (NonArScreenAdEffect).
-        assertTrue("claimed by the ad on this resume", ads.interstitialBusy)
+        var navigated = false
+        ads.leaveVisitAtAdSlot(activity, "v", NextAction.DONE) { navigated = true }
+        assertTrue("claimed by the ad while it is decided", ads.interstitialBusy)
         advanceUntilIdle()
+        assertTrue(navigated)
         assertFalse("the fake ad has closed", ads.interstitialBusy)
     }
 

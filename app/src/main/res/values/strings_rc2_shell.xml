@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- RC2 shell fixes (Builder A, 2026-12-01). Every string has a Hindi twin in values-hi/strings_rc2_shell.xml. -->
+<resources>
+    <!-- History: undoable delete (RC2 shell audit item 8). -->
+    <string name="history_deleted">Measurement deleted</string>
+    <string name="history_undo">Undo</string>
+    <string name="history_delete_failed">Couldn\'t delete. Free up some storage and try again.</string>
+    <!-- TalkBack label of a row's Delete button: "Delete Kitchen wall, 2.41 metres". %1$s = the row's name or kind, %2$s = its value. -->
+    <string name="history_delete_row">Delete %1$s, %2$s</string>
+
+    <!-- Help → Privacy, in line with the privacy policy and Play Data safety (RC2 shell audit item 11). Replaces help_privacy_body. -->
+    <string name="help_privacy_body_rc2">Your measurements, photos and Gallery are stored only on this phone. SpaceView has no account and never uploads them. Object names and the removal of a photo\'s background are worked out on the phone itself; the photo never leaves it. The camera is used only while you measure, scan or place.\n\nGoogle services in the app (AdMob ads and ad consent for free users, Google Play purchases, and ML Kit object naming and background removal through Google Play services) may collect limited device and diagnostic data under Google\'s own policies. For ads this includes your phone\'s advertising ID and an approximate location worked out from your IP address. Where the law requires it, you choose your ad privacy settings first (Settings → Ad privacy options). You can reset or delete the advertising ID in your phone\'s settings, and Pro shows no ads.\n\nSpaceView is not meant for children.\n\nSettings → Delete my data removes your History, Gallery (with its pictures and models), calibration and settings. It keeps your purchase status, your ad privacy choices and the counters that limit how often ads and review requests appear.</string>
+</resources>

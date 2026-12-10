@@ -1,0 +1,33 @@
+# Hand-written baseline profile for cold start (RC2 shell audit item 14). AGP compiles it into the APK / AAB
+# (assets/dexopt/baseline.prof) and profileinstaller installs it, so these methods are AOT-compiled at install
+# instead of running interpreted on first launch. Libraries (Compose, Navigation, DataStore...) ship their own.
+# Scope: the path to the first Home (or onboarding) frame and the first taps. No AR, ads or billing code: they are
+# deliberately not touched at start-up. A generated profile (Macrobenchmark on a device) can replace this later.
+# Syntax: H = hot, S = startup, P = post-startup; ** matches nested classes, lambdas and any member.
+
+# Process and activity start
+HSPLcom/spaceview/app/SpaceViewApplication**->**(**)**
+HSPLcom/spaceview/app/AppContainer**->**(**)**
+HSPLcom/spaceview/app/AppContainerKt**->**(**)**
+HSPLcom/spaceview/app/MainActivity**->**(**)**
+
+# Navigation host, routes and the double-tap guard
+HSPLcom/spaceview/app/nav/**->**(**)**
+
+# Home and first-run onboarding
+HSPLcom/spaceview/app/ui/home/**->**(**)**
+HSPLcom/spaceview/app/onboarding/**->**(**)**
+
+# Theme (colours, type, shapes) and the shared components Home draws
+HSPLcom/spaceview/app/ui/theme/**->**(**)**
+HSPLcom/spaceview/app/common/InstrumentCard**->**(**)**
+HSPLcom/spaceview/app/common/SpokenText**->**(**)**
+
+# Settings read at start (onboarding flag, units)
+HSPLcom/spaceview/app/settings/SettingsRepository**->**(**)**
+
+# Classes to load at start-up
+Lcom/spaceview/app/MainActivity;
+Lcom/spaceview/app/nav/**;
+Lcom/spaceview/app/ui/home/**;
+Lcom/spaceview/app/ui/theme/**;
