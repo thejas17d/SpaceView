@@ -30,6 +30,36 @@ object MeasureFormatter {
         MeasurementKind.RECTANGLE -> if (primaryMetres < SMALL_OBJECT_M) MeasureContext.SMALL_OBJECT else MeasureContext.OBJECT
     }
 
+    /**
+     * [contextFor] with hysteresis around each threshold (PLAN v4, 12-09 recording: a live span near 1.5 m flipped
+     * between cm and ft-in mid-measure). A context, once shown, is kept until the value leaves its range by more than
+     * [CONTEXT_HYSTERESIS_REL]; with no [previous] this is exactly [contextFor].
+     */
+    fun contextFor(kind: MeasurementKind, primaryMetres: Double, previous: MeasureContext?): MeasureContext {
+        val plain = contextFor(kind, primaryMetres)
+        if (previous == null || previous == plain) return plain
+        val h = CONTEXT_HYSTERESIS_REL
+        val keep = when (kind) {
+            MeasurementKind.DISTANCE -> when (previous) {
+                MeasureContext.ROOM -> primaryMetres >= ROOM_SPAN_M * (1 - h)
+                MeasureContext.SMALL_OBJECT -> primaryMetres < SMALL_OBJECT_M * (1 + h)
+                // OBJECT: kept inside the widened band between the two thresholds.
+                else -> primaryMetres < ROOM_SPAN_M * (1 + h) && primaryMetres >= SMALL_OBJECT_M * (1 - h)
+            }
+            MeasurementKind.HEIGHT -> when (previous) {
+                MeasureContext.ROOM -> primaryMetres >= ROOM_HEIGHT_M * (1 - h)
+                MeasureContext.OBJECT -> primaryMetres < ROOM_HEIGHT_M * (1 + h)
+                else -> false
+            }
+            MeasurementKind.RECTANGLE -> when (previous) {
+                MeasureContext.SMALL_OBJECT -> primaryMetres < SMALL_OBJECT_M * (1 + h)
+                MeasureContext.OBJECT -> primaryMetres >= SMALL_OBJECT_M * (1 - h)
+                else -> false
+            }
+        }
+        return if (keep) previous else plain
+    }
+
     fun kindOf(mode: MeasureMode): MeasurementKind = when (mode) {
         MeasureMode.DISTANCE -> MeasurementKind.DISTANCE
         MeasureMode.HEIGHT -> MeasurementKind.HEIGHT
@@ -69,6 +99,9 @@ object MeasureFormatter {
         }
     }
 
+    /** Units hysteresis: a shown context is kept until the value is this fraction past its threshold. */
+    const val CONTEXT_HYSTERESIS_REL = 0.12
+
     /** Distances at or above this read as room spans (ft-in in AUTO). */
     const val ROOM_SPAN_M = 1.5
 
@@ -77,4 +110,23 @@ object MeasureFormatter {
 
     /** Below this, an object is "small" (mm allowed when ± ≤ 2 mm). */
     const val SMALL_OBJECT_M = 0.15
+}
+
+/**
+ * The live readout's units context with hysteresis ([MeasureFormatter.contextFor] with a previous context): one per
+ * measuring screen, fed every live reading; [reset] when the measurement starts over. Main thread only.
+ */
+class ContextLatch {
+    private var last: MeasureContext? = null
+    private var lastKind: MeasurementKind? = null
+
+    fun update(kind: MeasurementKind, primaryMetres: Double): MeasureContext {
+        val prev = last.takeIf { lastKind == kind }
+        return MeasureFormatter.contextFor(kind, primaryMetres, prev).also { last = it; lastKind = kind }
+    }
+
+    fun reset() {
+        last = null
+        lastKind = null
+    }
 }

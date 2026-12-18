@@ -103,7 +103,14 @@ class MeasureViewModel(
      * Saves exactly the [reading] the user saw on the result card (M2 review minor 1); a live or
      * missing reading is never saved.
      */
-    fun save(reading: Reading, label: String?, tier: DeviceTier? = null, handsFree: Boolean = false) {
+    fun save(
+        reading: Reading,
+        label: String?,
+        tier: DeviceTier? = null,
+        handsFree: Boolean = false,
+        /** Gate v8: the units context the user saw (null = the plain one). */
+        unitContext: com.spaceview.engine.MeasureContext? = null,
+    ) {
         if (reading.isLive) return
         // The canonical record (research §3.3 item 5): the factor actually applied (1.0 when the reading
         // is not calibrated) and the raw, uncalibrated length, so results can be re-tuned later.
@@ -117,7 +124,7 @@ class MeasureViewModel(
                     secondary = reading.secondary,
                     area = reading.area,
                     quality = reading.quality,
-                    context = MeasureFormatter.contextFor(reading),
+                    context = unitContext ?: MeasureFormatter.contextFor(reading),
                     calibrated = reading.calibrated,
                     timestampMillis = clock(),
                     label = label,

@@ -285,4 +285,7 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+    // PLAN v4 (Builder B): GalleryExportTest runs the MediaStore writes under Robolectric (sdk in
+    // src/test/resources/robolectric.properties). Test-only: nothing reaches the APK.
+    testImplementation(libs.robolectric)
 }

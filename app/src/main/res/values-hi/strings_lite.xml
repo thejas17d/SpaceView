@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- PLAN v4 (Builder B): हिन्दी, values/strings_lite.xml की हर key। -->
+<resources>
+    <string name="lite_ar_checking">यह फ़ोन जाँचा जा रहा है…</string>
+    <string name="lite_ar_checking_detail">पता लगा रहे हैं कि यह AR से नापना सपोर्ट करता है या नहीं</string>
+    <string name="lite_ar_unknown">AR सपोर्ट जाँच नहीं पाए</string>
+    <string name="lite_ar_unknown_detail">फिर से कोशिश करने के लिए टैप करें (पहली जाँच में इंटरनेट लग सकता है)। तब तक ये टूल काम करते हैं:</string>
+    <string name="lite_ar_unsupported_note">यह फ़ोन Google का AR (ARCore) सपोर्ट नहीं करता, इसलिए ये टूल कैमरा और मोशन सेंसर से काम करते हैं। हर नतीजे के साथ उसका ± दिखता है।</string>
+    <string name="lite_place_needs_ar">\"मेरे कमरे में रखें\" के लिए AR (ARCore) वाला फ़ोन चाहिए।</string>
+
+    <string name="lite_camera_reason">जो आप नापते हैं उसे देखने के लिए इस टूल को कैमरा चाहिए। फ़ोटो आपके फ़ोन पर ही रहती हैं, जब तक आप उन्हें सेव या शेयर न करें।</string>
+    <string name="lite_no_sensor">इस फ़ोन में ऐसा मोशन सेंसर नहीं है जिसे यह टूल इस्तेमाल कर सके।</string>
+    <string name="lite_hold_still">स्थिर रखें…</string>
+    <string name="lite_start_again">फिर से शुरू करें</string>
+    <string name="lite_undo">पूर्ववत करें</string>
+
+    <string name="lite_level_title">लेवल</string>
+    <string name="lite_level_detail">बबल लेवल और ढलान का कोण</string>
+    <string name="lite_level_reading">%1$s ± %2$s</string>
+    <string name="lite_level_is_level">समतल (जहाँ तक यह फ़ोन बता सकता है)</string>
+    <string name="lite_level_slope">ढलान: %1$s मिमी प्रति मीटर</string>
+    <string name="lite_level_mode_flat">फ़ोन को सतह पर स्क्रीन ऊपर करके रखें।</string>
+    <string name="lite_level_mode_edge">फ़ोन को उसके एक किनारे पर सतह से सटाकर खड़ा करें।</string>
+    <string name="lite_level_uncalibrated">कैलिब्रेट नहीं: लगभग ± 1°। लगभग ± 0.2° के लिए एक बार कैलिब्रेट करें।</string>
+    <string name="lite_level_calibrated">इस फ़ोन के लिए कैलिब्रेट किया गया।</string>
+    <string name="lite_level_calibrate">कैलिब्रेट करें</string>
+    <string name="lite_level_reset">कैलिब्रेशन हटाएँ</string>
+    <string name="lite_level_cal_step1">चरण 1 (2 में से): फ़ोन को मेज़ पर स्क्रीन ऊपर करके सीधा रखें और हिलने न दें।</string>
+    <string name="lite_level_cal_step2">चरण 2 (2 में से): फ़ोन को उसी जगह आधा घुमाएँ (180°), फिर हिलने न दें।</string>
+    <string name="lite_level_cal_failed">यह नहीं हुआ (फ़ोन हिल गया या सीधा नहीं था)। चरण 1 से फिर शुरू करें: फ़ोन सीधा रखें और हिलने न दें।</string>
+    <string name="lite_level_cal_tap">यह स्थिति दर्ज करें</string>
+
+    <string name="lite_photo_title">फ़ोटो से नापें</string>
+    <string name="lite_photo_detail">कार्ड या A4 शीट के पास रखी सपाट चीज़ को फ़ोटो में नापें</string>
+    <string name="lite_photo_intro">बैंक कार्ड, A4 शीट या कोई और जाना-पहचाना आयत उसी सतह पर सपाट रखें जिस पर नापने वाली चीज़ है, फिर फ़ोटो लें।</string>
+    <string name="lite_photo_reference">रेफ़रेंस</string>
+    <string name="lite_ref_card">बैंक कार्ड</string>
+    <string name="lite_ref_a4">A4 शीट</string>
+    <string name="lite_ref_custom">दूसरा आयत</string>
+    <string name="lite_ref_custom_hint">अपने आयत की चौड़ाई और ऊँचाई लिखें, जो रूलर से नापी हो (± 1 मिमी तक सही मानी जाती है)।</string>
+    <string name="lite_photo_tips">सुझाव: रेफ़रेंस को नापी जाने वाली चीज़ के पास रखें, दोनों से फ़ोटो भरें, और बहुत तिरछे कोण से बचें।</string>
+    <string name="lite_photo_take">फ़ोटो लें</string>
+    <string name="lite_photo_choose">Photos से चुनें</string>
+    <string name="lite_photo_load_failed">वह फ़ोटो खुल नहीं सकी। कोई दूसरी आज़माएँ।</string>
+    <string name="lite_photo_tap_corners">रेफ़रेंस का कोना %1$s/4 टैप करें, उसके चारों ओर क्रम से।</string>
+    <string name="lite_photo_tap_object">लंबाई %1$s: उसके दोनों सिरे टैप करें। बारीकी से सेट करने के लिए पॉइंट को मैग्नीफ़ायर से खींचें।</string>
+    <string name="lite_photo_drag_hint">किसी भी पॉइंट को खींचकर ठीक करें। मैग्नीफ़ायर से सेट किया पॉइंट छोटा ± देता है।</string>
+    <string name="lite_photo_length">लंबाई %1$s: %2$s</string>
+    <string name="lite_photo_plane_only">सिर्फ़ उन सपाट चीज़ों के लिए जो रेफ़रेंस वाली सतह पर ही हों। उस सतह से बाहर उठी कोई भी चीज़ गलत नपेगी।</string>
+    <string name="lite_photo_refuse_uncertain">दिखाने के लिए बहुत अनिश्चित। रेफ़रेंस को चीज़ के पास रखें, या फ़ोटो ज़्यादा सामने से लें।</string>
+    <string name="lite_photo_refuse_ambiguous">इस कोण से पता नहीं चलता कि रेफ़रेंस की लंबी भुजा कौन-सी है। फ़ोटो ज़्यादा सामने से लें।</string>
+    <string name="lite_photo_refuse_short">इस फ़ोटो से नापने के लिए बहुत छोटा।</string>
+    <string name="lite_photo_refuse_reference">रेफ़रेंस के कोने सही आयत नहीं बनाते, या कोई पॉइंट उसके क्षितिज से आगे है। चारों कोने जाँचें।</string>
+    <string name="lite_photo_card_reference">रेफ़रेंस: %1$s, उसी सतह पर</string>
+    <string name="lite_new_photo">नई फ़ोटो</string>
+
+    <string name="lite_tilt_title">झुकाव से दूरी और ऊँचाई</string>
+    <string name="lite_tilt_detail">दूरी के लिए किसी चीज़ के नीचे निशाना लगाएँ, फिर ऊँचाई के लिए ऊपर</string>
+    <string name="lite_tilt_height_intro">इस टूल को आपके फ़ोन की ऊँचाई चाहिए, जब आप उसे निशाना लगाने के लिए पकड़ते हैं। ज़मीन से फ़ोन की ऊँचाई लिखें, या अपनी लंबाई लिखें और हम अनुमान लगाएँगे।</string>
+    <string name="lite_tilt_my_height">मेरी लंबाई</string>
+    <string name="lite_tilt_phone_height">फ़ोन की ऊँचाई</string>
+    <string name="lite_tilt_my_height_hint">आपकी लंबाई से अनुमान: ± थोड़ा बड़ा। फ़ोन की ऊँचाई टेप से नापना ज़्यादा सही है।</string>
+    <string name="lite_tilt_phone_height_hint">फ़ोन को निशाना लगाने की तरह पकड़ें और ज़मीन से फ़ोन के कैमरे तक नापें।</string>
+    <string name="lite_tilt_live">निशाना: क्षितिज से %1$s नीचे</string>
+    <string name="lite_tilt_aim_base">स्थिर खड़े रहें, फ़ोन को अपनी सामान्य ऊँचाई पर पकड़ें और क्रॉसहेयर को चीज़ के नीचे रखें, जहाँ वह ज़मीन से मिलती है।</string>
+    <string name="lite_tilt_mark_base">नीचे का निशान लगाएँ</string>
+    <string name="lite_tilt_aim_top">ऊँचाई के लिए अब क्रॉसहेयर को ऊपर के सिरे पर रखें और निशान लगाएँ। पैर न हिलाएँ।</string>
+    <string name="lite_tilt_mark_top">ऊपर का निशान लगाएँ</string>
+    <string name="lite_tilt_distance">दूरी: %1$s</string>
+    <string name="lite_tilt_height">ऊँचाई: %1$s</string>
+    <string name="lite_tilt_refuse_shallow">नीचे का हिस्सा क्षितिज के बहुत पास है: झुकाव की छोटी गलती से दूरी में बड़ी गलती होगी। पास आएँ।</string>
+    <string name="lite_tilt_refuse_horizon">नीचे निशाना लगाएँ: चीज़ का निचला हिस्सा क्षितिज से नीचे होना चाहिए।</string>
+    <string name="lite_tilt_refuse_top">ऊपर का सिरा नीचे वाले से ऊँचा होना चाहिए। ऊपर का निशान फिर लगाएँ।</string>
+    <string name="lite_tilt_refuse_uncertain">दिखाने के लिए बहुत अनिश्चित। पास आएँ और फ़ोन ज़्यादा स्थिर पकड़ें।</string>
+    <string name="lite_tilt_height_measured">फ़ोन की ऊँचाई: %1$s (नापी गई)</string>
+    <string name="lite_tilt_height_estimated">फ़ोन की ऊँचाई: %1$s (आपकी लंबाई से अनुमान)</string>
+    <string name="lite_tilt_assumptions">मानता है कि आपके और चीज़ के बीच ज़मीन समतल है, और आप फ़ोन को सेट की गई ऊँचाई पर पकड़ते हैं।</string>
+    <string name="lite_tilt_change_height">फ़ोन की ऊँचाई बदलें</string>
+
+    <string name="lite_manual_title">साइज़ लिखें</string>
+    <string name="lite_manual_detail">टेप से नापा साइज़ गैलरी में सेव करें</string>
+    <string name="lite_manual_intro">चौड़ाई, ऊँचाई और गहराई लिखें। ये \"आपने लिखा\" के रूप में सेव होते हैं, नापे हुए नहीं, इसलिए इनका ± नहीं होता।</string>
+    <string name="lite_manual_note">लिखे गए साइज़ हर जगह \"आपने लिखा\" के रूप में दिखते हैं, सेव की गई तस्वीरों में भी।</string>
+    <string name="lite_manual_save">गैलरी में सेव करें</string>
+
+    <string name="photos_save">Photos में सेव करें</string>
+    <string name="photos_saved">Photos में सेव हुआ (SpaceView एल्बम)</string>
+    <string name="photos_failed">Photos में सेव नहीं हो सका। खाली जगह जाँचें और फिर कोशिश करें।</string>
+    <string name="photos_permission">Photos में सेव करने के लिए, पूछे जाने पर स्टोरेज की अनुमति दें।</string>
+    <string name="photos_card_accuracy">सटीकता: %1$s। ± वह दायरा है जिसमें असली साइज़ लगभग निश्चित रूप से है।</string>
+    <string name="photos_card_footer">%1$s · SpaceView से नापा गया</string>
+
+    <string name="help_lite_title">इस फ़ोन में AR नहीं? (Lite टूल)</string>
+    <string name="help_lite_body">जिन फ़ोन में Google का AR (ARCore) नहीं है, उन्हें Lite टूल मिलते हैं: लेवल, फ़ोटो से नापें, झुकाव से दूरी और ऊँचाई, और साइज़ लिखें। ये कैमरा और मोशन सेंसर से काम करते हैं, और हर नतीजे के साथ उसका ± दिखता है।</string>
+    <string name="help_lite_photo">फ़ोटो से नापें: चीज़ के पास बैंक कार्ड या A4 शीट सपाट रखें, फ़ोटो लें, रेफ़रेंस के 4 कोने टैप करें, फिर नापी जाने वाली चीज़ के सिरे। यह सिर्फ़ रेफ़रेंस वाली सतह पर पड़ी सपाट चीज़ों के लिए है। रेफ़रेंस से जितना दूर, ± उतना बड़ा; बहुत बड़ा होने पर ऐप अंदाज़ा लगाने के बजाय यह बता देता है।</string>
+    <string name="help_lite_tilt">झुकाव से दूरी और ऊँचाई: एक बार अपने फ़ोन की ऊँचाई सेट करें। दूरी के लिए चीज़ के नीचे निशाना लगाएँ, फिर ऊँचाई के लिए ऊपर। यह समतल ज़मीन मानता है और कुछ मीटर की दूरी से सबसे अच्छा काम करता है; बहुत सपाट निशाने मना कर दिए जाते हैं।</string>
+    <string name="help_lite_level">लेवल: फ़ोन को सतह पर रखें या किनारे पर खड़ा करें। छोटे ± के लिए एक बार कैलिब्रेट करें (दो स्थितियाँ, आधा घुमाकर)।</string>
+    <string name="help_photos_title">Photos में सेव करें</string>
+    <string name="help_photos_body">\"Photos में सेव करें\" (हिस्ट्री में और हर गैलरी आइटम में) साइज़ और उनके ± वाली तस्वीर आपके फ़ोन के Photos में, SpaceView एल्बम में रखता है। लिखे गए साइज़ पर \"आपने लिखा\" लिखा होता है। Android 9 और पुराने वर्ज़न पहली बार स्टोरेज की अनुमति माँगते हैं।</string>
+</resources>

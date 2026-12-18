@@ -46,9 +46,10 @@ class ViewProjectionTest {
         val eye = Vec3(0.3, 1.2, -0.4)
         val ray = camera(eye).centreRay()!!
         assertTrue(ray.direction.approxEquals(Vec3(0.0, 0.0, -1.0), 1e-6))
-        // Origin is on the near plane, on the optical axis.
+        // PLAN v4: the origin is the eye itself (it was on the near plane, 5 cm ahead), so ranges match ARCore's.
         assertEquals(eye.x, ray.origin.x, 1e-6)
         assertEquals(eye.y, ray.origin.y, 1e-6)
+        assertEquals(eye.z, ray.origin.z, 1e-5)
     }
 
     @Test

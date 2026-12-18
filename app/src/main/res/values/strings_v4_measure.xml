@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- PLAN v4 (Builder A): AR photo capture and edge / corner snapping on the Measure screen. -->
+<resources>
+    <string name="measure_photo">Take a photo with the measurement</string>
+    <string name="measure_photo_saved">Photo saved to Photos (SpaceView album).</string>
+    <string name="measure_photo_failed">Couldn\'t save the photo. Try again.</string>
+    <string name="measure_photo_permission">Allow storage access to save photos.</string>
+    <string name="measure_photo_footer">SpaceView · %1$s · ± is the likely error</string>
+    <string name="measure_snapped_edge">Snapped to an edge</string>
+    <string name="measure_snapped_corner">Snapped to a corner</string>
+</resources>

@@ -31,10 +31,12 @@ class NavGuardTest {
     fun `AppNavHost list screens use the guards`() {
         val root = listOf(File("src/main/kotlin"), File("app/src/main/kotlin")).first { it.isDirectory }
         val text = File(root, "com/spaceview/app/nav/AppNavHost.kt").readText()
-        // Home: one guarded call per row (Measure, Calibrate, History, Settings, Gallery, Distance) plus Scan.
+        // Home: one guarded call per row (Measure, Calibrate, History, Settings, Gallery, Distance; PLAN v4 Lite: Level,
+        // Photo measure, Tilt, Manual entry) plus Scan. The AR rows are also gated on AR support (arOk).
         val home = text.substringAfter("composable(Routes.HOME)").substringBefore("composable(Routes.DISTANCE)")
-        assertEquals(6, Regex("""entry\.ifResumed \{ navController\.navigate""").findAll(home).count())
-        assertTrue(home.contains("onScan = { startScan(entry) }"))
+        assertEquals(10, Regex("""entry\.ifResumed \{ navController\.navigate""").findAll(home).count())
+        assertTrue(home.contains("onScan = { if (arOk()) startScan(entry) }"))
+        assertEquals(3, Regex("""if \(arOk\(\)\) entry\.ifResumed""").findAll(home).count())
         // No unguarded popBackStack() call sites remain except inside the guarded scan / measure exits.
         assertFalse("bare History back", text.contains("HistoryScreen(viewModel = vm, onBack = { navController.popBackStack() })"))
         assertTrue(text.contains("popIfOn(PaywallDestination.ROUTE_PATTERN)"))

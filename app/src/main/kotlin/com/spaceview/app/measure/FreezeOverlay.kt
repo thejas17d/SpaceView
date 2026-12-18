@@ -69,6 +69,8 @@ internal fun FreezeOverlay(
     onAdjust: (Float, Float) -> FrozenAdjustment?,
     onDone: () -> Unit,
     onCancel: () -> Unit,
+    /** Gate v8: the units context shown while measuring (null = the plain one). */
+    unitContext: com.spaceview.engine.MeasureContext? = null,
 ) {
     val density = LocalDensity.current.density
     val painter = remember(density) { DimensionPainter(density) }
@@ -159,7 +161,7 @@ internal fun FreezeOverlay(
         ) {
             // The adjusted value is announced once it settles (a drag changes it every frame).
             val spokenReading = adjustment?.reading?.takeIf { showReading }?.let { reading ->
-                val ctx = MeasureFormatter.contextFor(reading)
+                val ctx = unitContext ?: MeasureFormatter.contextFor(reading)
                 val primary = MeasureFormatter.length(reading.primary, ctx, units).primary
                 val secondary = reading.secondary
                 val boxHeight = reading.boxHeight
@@ -179,7 +181,7 @@ internal fun FreezeOverlay(
                 Box(Modifier.size(1.dp).semantics { liveRegion = LiveRegionMode.Polite; contentDescription = announced })
             }
             adjustment?.reading?.takeIf { showReading }?.let { reading ->
-                val ctx = MeasureFormatter.contextFor(reading)
+                val ctx = unitContext ?: MeasureFormatter.contextFor(reading)
                 val primary = MeasureFormatter.length(reading.primary, ctx, units).primary
                 val secondary = reading.secondary
                 val boxHeight = reading.boxHeight

@@ -85,7 +85,7 @@
     <string name="result_calibrated">%1$s को कैलिब्रेट किया गया</string>
     <string name="result_not_square">कोने %1$s° टेढ़े हैं। कोने एक बार जाँच लें।</string>
     <string name="result_tip_title">सुझाव</string>
-    <string name="tip_move_closer">पास जाएँ। 1 m से कम दूरी सबसे अच्छी है।</string>
+    <string name="tip_move_closer">पास जाएँ। 1.5 m (5 ft) से कम दूरी सबसे अच्छी है।</string>
     <string name="tip_add_light">रोशनी बढ़ाएँ। लैंप जलाएँ या खिड़की के पास जाएँ।</string>
     <string name="tip_hold_still">हर पॉइंट पर फ़ोन को एक सेकंड स्थिर रखें।</string>
     <string name="tip_face_surface">सतह के ठीक सामने से नापें।</string>

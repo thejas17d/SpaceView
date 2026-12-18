@@ -21,7 +21,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.spaceview.app.common.ar.ArSessionHost
@@ -161,11 +163,21 @@ private fun MeasureArScreen(
             }
         }
 
+        // PLAN v4: AR photo capture (shutter), saved to Photos through GalleryExport.
+        val shownContext = rememberShownContext(state)
+        val boxInWindow = remember { FloatArray(2) }
+        val capture = rememberArPhotoCapture(session, state, settings.units, shownContext, boxInWindow) { transient = it }
+
         Box(
             Modifier
                 .fillMaxSize()
                 .background(Color.Black)
-                .onSizeChanged { session.setViewSize(it.width, it.height) },
+                .onSizeChanged { session.setViewSize(it.width, it.height) }
+                .onGloballyPositioned { c ->
+                    // Gate v11: where the overlay's (0, 0) is in the window, to place it on the captured AR surface.
+                    val p = c.positionInWindow()
+                    boxInWindow[0] = p.x; boxInWindow[1] = p.y
+                },
         ) {
             // W9: hands-free rectangles are found in the camera image (outline → hold → locked → measured).
             val state0 by session.state.collectAsStateWithLifecycle()
@@ -176,7 +188,7 @@ private fun MeasureArScreen(
             )
             val finderListeners = remember(finder) { listOf<com.spaceview.ar.ArFrameListener>(finder) }
             ArCameraView(
-                session, planeRenderer = frozen == null, onSessionFailed = { sessionFailed = true },
+                session, planeRenderer = showPlaneDots(frozen != null, state0.surfaceSeen), onSessionFailed = { sessionFailed = true },
                 extraListeners = finderListeners, handsFree = handsFree,
             )
             if (frozen == null && finder.enabled && state0.pointCount == 0) RectangleOutline(finder)
@@ -188,6 +200,7 @@ private fun MeasureArScreen(
                     frame = f,
                     units = settings.units,
                     showReading = !measuringKnownLength,
+                    unitContext = shownContext,
                     onAdjust = session::adjustFrozen,
                     onDone = { session.endFreeze(apply = true) },
                     onCancel = { session.endFreeze(apply = false) },
@@ -207,7 +220,7 @@ private fun MeasureArScreen(
                     onNew = session::clear,
                     // Saves exactly the reading on the result card (M2 review minor 1).
                     onSave = { reading, label ->
-                        vm.save(reading, label, state.capabilities?.tier, handsFree = session.anyHandsFreePoint())
+                        vm.save(reading, label, state.capabilities?.tier, handsFree = session.anyHandsFreePoint(), unitContext = shownContext)
                         session.clear()
                     },
                     onStartOver = session::clear,
@@ -229,6 +242,8 @@ private fun MeasureArScreen(
                     knownLengthCheck = session::knownLengthCheck,
                     handsFree = handsFree,
                     rectHint = rectHint,
+                    onCapture = capture,
+                    unitContext = shownContext,
                 )
             }
         }
@@ -258,6 +273,9 @@ internal sealed interface TransientMessage {
     data object Saved : TransientMessage
     data object CalibrationApplied : TransientMessage
     data object StorageFailed : TransientMessage
+    data object PhotoSaved : TransientMessage
+    data object PhotoFailed : TransientMessage
+    data object PhotoPermission : TransientMessage
 }
 
 private const val TRANSIENT_MS = 3000L

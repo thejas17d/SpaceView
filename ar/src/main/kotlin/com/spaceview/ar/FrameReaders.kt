@@ -350,6 +350,50 @@ internal object FrameReaders {
         null
     }
 
+    /**
+     * PLAN v4 snapping: a small window of the CPU image's luma around view pixel ([x], [y]) (about ±[halfPx] image
+     * pixels; a few KB, not the 0.9 MB of [cpuLuma]) and the local view → image mapping there. Null on any failure.
+     */
+    fun lumaCrop(frame: Frame, x: Float, y: Float, halfPx: Int): LumaCrop? = try {
+        val view = floatArrayOf(x, y, x + JACOBIAN_STEP, y, x, y + JACOBIAN_STEP)
+        val img = FloatArray(6)
+        frame.transformCoordinates2d(Coordinates2d.VIEW, view, Coordinates2d.IMAGE_PIXELS, img)
+        frame.acquireCameraImage().use { image ->
+            if (image.format != ImageFormat.YUV_420_888) {
+                null
+            } else {
+                val w = image.width
+                val h = image.height
+                val x0 = (img[0] - halfPx).toInt().coerceIn(0, w - 1)
+                val y0 = (img[1] - halfPx).toInt().coerceIn(0, h - 1)
+                val x1 = (img[0] + halfPx).toInt().coerceIn(0, w - 1)
+                val y1 = (img[1] + halfPx).toInt().coerceIn(0, h - 1)
+                val cw = x1 - x0 + 1
+                val ch = y1 - y0 + 1
+                if (cw < 8 || ch < 8) {
+                    null
+                } else {
+                    val plane = image.planes[0]
+                    val buf = plane.buffer
+                    val stride = plane.rowStride
+                    val pix = plane.pixelStride
+                    val px = FloatArray(cw * ch)
+                    for (r in 0 until ch) for (c in 0 until cw) {
+                        px[r * cw + c] = (buf.get((y0 + r) * stride + (x0 + c) * pix).toInt() and 0xFF).toFloat()
+                    }
+                    LumaCrop(
+                        com.spaceview.engine.rect.GrayImage(cw, ch, px), x0, y0,
+                        img[0].toDouble(), img[1].toDouble(),
+                        (img[2] - img[0]).toDouble() / JACOBIAN_STEP, (img[4] - img[0]).toDouble() / JACOBIAN_STEP,
+                        (img[3] - img[1]).toDouble() / JACOBIAN_STEP, (img[5] - img[1]).toDouble() / JACOBIAN_STEP,
+                    )
+                }
+            }
+        }
+    } catch (e: Exception) {
+        null
+    }
+
     fun cpuImage(frame: Frame): Nv21Image? = try {
         frame.acquireCameraImage().use { img ->
             if (img.format != ImageFormat.YUV_420_888) null else Nv21Image(toNv21(img), img.width, img.height)
@@ -407,6 +451,9 @@ internal object FrameReaders {
     /** Depth window half-size, in pixels of a 160-px-wide depth image (≈ ±5° around the reticle). */
     private const val PATCH_HALF_AT_160 = 10f
 
+    /** View-pixel step of [lumaCrop]'s finite-difference view → image mapping. */
+    private const val JACOBIAN_STEP = 10f
+
     /** Most samples [depthImage] copies (160 × 120: the common raw depth size, copied whole). */
     const val DEPTH_IMAGE_MAX_SAMPLES = 160 * 120
 
@@ -429,3 +476,36 @@ class StillCapture(
 
 /** The luma (Y) plane of a CPU camera image, tightly packed ([width] bytes per row). */
 class LumaImage(val bytes: ByteArray, val width: Int, val height: Int)
+
+/**
+ * A small luma window of the CPU image ([image], whose pixel (0, 0) is image pixel ([x0], [y0])) around the image point
+ * ([aimX], [aimY]) that view pixel (vx, vy) maps to, with the local view → image Jacobian
+ * [[jxx] [jxy]; [jyx] [jyy]] (image px per view px), so a snapped image point maps back to view pixels. Pure.
+ */
+class LumaCrop(
+    val image: com.spaceview.engine.rect.GrayImage,
+    val x0: Int,
+    val y0: Int,
+    val aimX: Double,
+    val aimY: Double,
+    val jxx: Double,
+    val jxy: Double,
+    val jyx: Double,
+    val jyy: Double,
+) {
+    /** The aim point in [image] coordinates. */
+    val aimInCrop: com.spaceview.engine.Vec2 get() = com.spaceview.engine.Vec2(aimX - x0, aimY - y0)
+
+    /** View-pixel offset (dx, dy) from the aim to crop point [p], or null if the mapping is singular. */
+    fun viewOffset(p: com.spaceview.engine.Vec2): com.spaceview.engine.Vec2? = viewVector(p.x + x0 - aimX, p.y + y0 - aimY)
+
+    /** An image-pixel vector ([ix], [iy]) as a view-pixel vector (the inverse Jacobian), or null if singular. */
+    fun viewVector(ix: Double, iy: Double): com.spaceview.engine.Vec2? {
+        val det = jxx * jyy - jxy * jyx
+        if (kotlin.math.abs(det) < 1e-9) return null
+        return com.spaceview.engine.Vec2((jyy * ix - jxy * iy) / det, (-jyx * ix + jxx * iy) / det)
+    }
+
+    /** Image pixels per view pixel (mean scale of the Jacobian). */
+    val imagePxPerViewPx: Double get() = kotlin.math.sqrt(kotlin.math.abs(jxx * jyy - jxy * jyx))
+}

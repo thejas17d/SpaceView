@@ -96,6 +96,28 @@ class DimensionPainter(density: Float) {
         canvas.drawLine(at.x - nx, at.y - ny, at.x + nx, at.y + ny, line)
     }
 
+    /**
+     * PLAN v4 snap indicator: a guide along the snapped edge (dashed, ±[GUIDE_HALF_DP]) and, for a corner, a square
+     * bracket on it, so the user sees what the "+" point will hold to.
+     */
+    fun snapIndicator(canvas: Canvas, x: Float, y: Float, dirX: Float, dirY: Float, corner: Boolean) {
+        val gx = dirX * GUIDE_HALF_DP * d
+        val gy = dirY * GUIDE_HALF_DP * d
+        canvas.drawLine(x - gx, y - gy, x + gx, y + gy, outline)
+        canvas.drawLine(x - gx, y - gy, x + gx, y + gy, dashed)
+        if (corner) {
+            val s = SNAP_BOX_DP * d
+            canvas.save()
+            canvas.rotate(Math.toDegrees(kotlin.math.atan2(dirY.toDouble(), dirX.toDouble())).toFloat(), x, y)
+            canvas.drawRect(x - s, y - s, x + s, y + s, outline)
+            canvas.drawRect(x - s, y - s, x + s, y + s, line)
+            canvas.restore()
+        } else {
+            canvas.drawCircle(x, y, SNAP_DOT_DP * d, dotFill)
+            canvas.drawCircle(x, y, SNAP_DOT_DP * d, dotRing)
+        }
+    }
+
     fun dot(canvas: Canvas, p: ScreenPoint, radiusDp: Float = 5f) {
         canvas.drawCircle(p.x, p.y, radiusDp * d, dotFill)
         canvas.drawCircle(p.x, p.y, radiusDp * d, dotRing)
@@ -106,6 +128,9 @@ class DimensionPainter(density: Float) {
         const val GRAPHITE = 0xFF16181B.toInt()
         const val PAPER = 0xFFF6F5F1.toInt()
         private const val TICK_HALF_DP = 7f
+        private const val GUIDE_HALF_DP = 48f
+        private const val SNAP_BOX_DP = 6f
+        private const val SNAP_DOT_DP = 3.5f
     }
 }
 
@@ -128,5 +153,6 @@ class MeasureOverlayView(context: Context) : View(context) {
         val vp = f.projection ?: return
         if (vp.widthPx != width || vp.heightPx != height) return
         painter.draw(canvas, vp, f.mode, f.points, f.live)
+        f.snapKind?.let { painter.snapIndicator(canvas, f.snapX, f.snapY, f.snapDirX, f.snapDirY, it == com.spaceview.engine.rect.SnapKind.CORNER) }
     }
 }

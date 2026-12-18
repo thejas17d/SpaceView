@@ -22,12 +22,23 @@ class ViewProjection(
     private val vp = DoubleArray(16)
     private val inv: DoubleArray?
 
+    /** The camera centre (world), where every [rayThrough] ray starts. */
+    val eye: Vec3
+
     init {
         require(viewMatrix.size >= 16 && projectionMatrix.size >= 16)
         require(widthPx > 0 && heightPx > 0)
         Mat4.multiply(projectionMatrix, viewMatrix, vp)
         inv = Mat4.invert(vp)
+        // Camera centre in world: −Rᵀ t of the (rigid) view matrix, column-major.
+        val m = viewMatrix
+        eye = Vec3(
+            -(m[0] * m[12] + m[1] * m[13] + m[2] * m[14]).toDouble(),
+            -(m[4] * m[12] + m[5] * m[13] + m[6] * m[14]).toDouble(),
+            -(m[8] * m[12] + m[9] * m[13] + m[10] * m[14]).toDouble(),
+        )
     }
+
 
     /** Clip-space coordinates (x, y, z, w) of world point [p]. */
     fun toClip(p: Vec3, out: DoubleArray = DoubleArray(4)): DoubleArray {
@@ -72,7 +83,9 @@ class ViewProjection(
         val far = unproject(m, nx, ny, 1.0) ?: return null
         val dir = far - near
         if (dir.length < 1e-9) return null
-        return Ray(near, dir)
+        // PLAN v4: the ray starts at the camera centre, not on the near clip plane (5 cm ahead), so a distance along it
+        // is the camera range ARCore's hit distance is in (the two were compared with a 5 cm offset before).
+        return Ray(eye, dir)
     }
 
     /** Ray through the centre of the view (where the reticle is). */

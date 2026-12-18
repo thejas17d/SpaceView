@@ -4,4 +4,6 @@
      content:// URI. Add a narrow entry here only when a later milestone really shares another file (e.g. a GLB). -->
 <paths>
     <cache-path name="share" path="share/" />
+    <!-- PLAN v4 Lite photo measure: the system camera writes the photo here (one file, overwritten each time). -->
+    <cache-path name="lite" path="lite/" />
 </paths>

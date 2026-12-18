@@ -83,6 +83,9 @@ class AppContainer(context: Context) {
     /** Wall clock, injectable for tests. */
     val clock: () -> Long = System::currentTimeMillis
 
+    /** PLAN v4: AR is Optional. Whether this phone runs the AR tools (checked from Home, never at app start). */
+    val arSupport: com.spaceview.app.common.ArSupportMonitor by lazy { com.spaceview.app.common.ArSupportMonitor(appContext) }
+
     // ---- Pro (ARCHITECTURE-v2 §4, ADR-004/005/006/011) ----
 
     /**
@@ -172,6 +175,7 @@ class AppContainer(context: Context) {
             gallery = galleryRepository,
             measureSettings = measureSettings,
             appSettings = appSettings,
+            clearLite = { com.spaceview.app.lite.LiteSettings(appContext).clearAll() },
         )
     }
 

@@ -80,6 +80,8 @@ private fun ChromeCard(content: @Composable () -> Unit) {
 @Composable
 internal fun ResultCard(
     reading: Reading,
+    /** Gate v8: the units context shown while measuring (null = the plain one). */
+    unitContext: com.spaceview.engine.MeasureContext? = null,
     tip: ImprovementTip?,
     units: UnitPreference,
     calibrationDateMillis: Long?,
@@ -89,7 +91,7 @@ internal fun ResultCard(
     onUndo: () -> Unit,
 ) {
     var label by rememberSaveable { mutableStateOf("") }
-    val ctx = MeasureFormatter.contextFor(reading)
+    val ctx = unitContext ?: MeasureFormatter.contextFor(reading)
     ChromeCard {
         Text(
             stringResource(

@@ -86,6 +86,10 @@ internal fun MeasureHud(
     knownLengthCheck: (Double, Double) -> CalibrationCheck?,
     handsFree: HandsFreeUi? = null,
     @androidx.annotation.StringRes rectHint: Int? = null,
+    /** PLAN v4: the AR photo shutter; null hides it. */
+    onCapture: (() -> Unit)? = null,
+    /** PLAN v4 (gate v8): the units context the user sees, shared by the live value, the result card and the save. */
+    unitContext: com.spaceview.engine.MeasureContext? = null,
 ) {
     val coaching = state.tracking == TrackingStatus.INITIALIZING || !state.sessionRunning
     Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
@@ -121,7 +125,14 @@ internal fun MeasureHud(
                 Spacer(Modifier.height(8.dp))
                 // Known-length calibration: no live length at all, only the target distance (gate R2).
                 val knownLength = calibration is CalibrationStep.Measuring && calibration.reference == null
-                LiveReadout(state, settings.units, showLength = !knownLength)
+                LiveReadout(state, settings.units, showLength = !knownLength, unitContext = unitContext)
+            }
+        }
+
+        // ---- right edge: AR photo shutter (Apple Measure), off while calibrating or coaching
+        if (onCapture != null && calibration == null && !sessionFailed && !coaching && state.surfaceSeen) {
+            Box(Modifier.align(Alignment.CenterEnd).padding(end = 12.dp)) {
+                ChromeIconButton(onClick = onCapture, description = R.string.measure_photo) { ShutterGlyph(it) }
             }
         }
 
@@ -146,6 +157,7 @@ internal fun MeasureHud(
                 )
                 calibration == null && state.isComplete && state.reading?.isLive == false -> ResultCard(
                     reading = state.reading!!,
+                    unitContext = unitContext,
                     tip = state.tip,
                     units = settings.units,
                     calibrationDateMillis = if (state.reading!!.calibrated) settings.calibration?.calibratedAtMillis else null,
@@ -238,6 +250,9 @@ private fun TransientMessage.messageRes(): Int = when (this) {
     TransientMessage.Saved -> R.string.measure_saved
     TransientMessage.CalibrationApplied -> R.string.calib_applied
     TransientMessage.StorageFailed -> R.string.measure_storage_failed
+    TransientMessage.PhotoSaved -> R.string.measure_photo_saved
+    TransientMessage.PhotoFailed -> R.string.measure_photo_failed
+    TransientMessage.PhotoPermission -> R.string.measure_photo_permission
 }
 
 @StringRes
@@ -282,7 +297,18 @@ internal fun instructionRes(mode: MeasureMode, pointCount: Int): Int = when (mod
 internal fun Reticle(state: MeasureState, dwellProgress: () -> Float = NoDwell) {
     val signal = SpaceViewTheme.colors.signal
     val dark = Color(0xFF16181B)
-    val description = stringResource(if (state.locked) R.string.measure_reticle_locked else R.string.measure_reticle)
+    val base = stringResource(if (state.locked) R.string.measure_reticle_locked else R.string.measure_reticle)
+    val snapText = when (state.snap) {
+        com.spaceview.engine.rect.SnapKind.EDGE -> stringResource(R.string.measure_snapped_edge)
+        com.spaceview.engine.rect.SnapKind.CORNER -> stringResource(R.string.measure_snapped_corner)
+        null -> null
+    }
+    val description = if (snapText != null) "$base. $snapText" else base
+    // PLAN v4: a light tick when the aim snaps onto an edge or corner (Apple Measure).
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    androidx.compose.runtime.LaunchedEffect(state.snap) {
+        if (state.snap != null) haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+    }
     Canvas(Modifier.size(64.dp).semantics { contentDescription = description }) {
         val c = center
         val r = 22.dp.toPx()
@@ -342,13 +368,19 @@ private fun DrawScope.crosshair(c: Offset, r: Float, outline: Color, fill: Color
  * settles ([rememberThrottledAnnouncement]). Units and "±" are spoken in full.
  */
 @Composable
-internal fun LiveReadout(state: MeasureState, units: UnitPreference, showLength: Boolean) {
-    val reading = state.reading?.takeIf { showLength && !state.isComplete }
+internal fun LiveReadout(
+    state: MeasureState,
+    units: UnitPreference,
+    showLength: Boolean,
+    /** PLAN v4: the latched units context ([rememberShownContext]); null = the plain one. */
+    unitContext: com.spaceview.engine.MeasureContext? = null,
+) {
+    val reading = liveReadingShown(state, showLength)
     // What is drawn: a single length, or a composite (rectangle / box) string.
     var single: FormattedLength? = null
     var composite: String? = null
     if (reading != null) {
-        val ctx = MeasureFormatter.contextFor(reading)
+        val ctx = unitContext ?: MeasureFormatter.contextFor(reading)
         val primary = MeasureFormatter.length(reading.primary, ctx, units).primary
         val secondary = reading.secondary
         val boxHeight = reading.boxHeight
@@ -536,6 +568,26 @@ internal fun BoxScope.UndoGlyph(color: Color) {
     }
 }
 
+/** Camera-shutter glyph: a rounded body with a lens ring. */
+@Composable
+internal fun BoxScope.ShutterGlyph(color: Color) {
+    Canvas(Modifier.matchParentSize()) {
+        val s = 1.75.dp.toPx()
+        val w = size.width * 0.8f
+        val h = size.height * 0.58f
+        val left = (size.width - w) / 2
+        val top = (size.height - h) / 2 + 1.dp.toPx()
+        drawRoundRect(
+            color, Offset(left, top), androidx.compose.ui.geometry.Size(w, h),
+            androidx.compose.ui.geometry.CornerRadius(3.dp.toPx()), style = Stroke(s),
+        )
+        drawLine(color, Offset(size.width * 0.38f, top), Offset(size.width * 0.44f, top - 3.dp.toPx()), s, StrokeCap.Square)
+        drawLine(color, Offset(size.width * 0.44f, top - 3.dp.toPx()), Offset(size.width * 0.58f, top - 3.dp.toPx()), s, StrokeCap.Square)
+        drawLine(color, Offset(size.width * 0.58f, top - 3.dp.toPx()), Offset(size.width * 0.64f, top), s, StrokeCap.Square)
+        drawCircle(color, h * 0.3f, Offset(size.width / 2, top + h / 2), style = Stroke(s))
+    }
+}
+
 /** Snowflake-like "freeze" glyph drawn as three crossing strokes with end ticks. */
 @Composable
 internal fun BoxScope.FreezeGlyph(color: Color) {
@@ -588,4 +640,42 @@ internal fun closeRangeHintRes(state: MeasureState): Int? = when {
     state.rangeAdvice == com.spaceview.ar.RangeAdvice.STEP_BACK -> R.string.measure_step_back
     state.rangeAdvice == com.spaceview.ar.RangeAdvice.MOVE_BACK_HINT -> R.string.measure_move_back
     else -> null
+}
+
+/**
+ * The reading the live readout may show (PLAN v4, 12-09 recording): none once complete (the result card has it), none
+ * when the length is hidden, and none while there is no surface under the crosshair, so "Can't find a surface" never
+ * sits next to a moving value.
+ */
+internal fun liveReadingShown(state: MeasureState, showLength: Boolean): Reading? =
+    state.reading?.takeIf { showLength && !state.isComplete && state.hasSurface }
+
+/** SceneView's plane dots ignore occlusion (they draw through objects): coaching only, until the first surface is found. */
+internal fun showPlaneDots(frozen: Boolean, surfaceSeen: Boolean): Boolean = !frozen && !surfaceSeen
+
+/**
+ * Gate v8: the units context the user sees for [state]'s reading, latched with hysteresis ([ContextLatch]) and shared by
+ * the live value, the result card, the freeze view, the photo label and the save, so they never disagree near a
+ * threshold. The latch is updated in an effect (not during composition); null until the first reading (callers fall
+ * back to the plain context).
+ */
+@Composable
+internal fun rememberShownContext(state: MeasureState): com.spaceview.engine.MeasureContext? {
+    val latch = androidx.compose.runtime.remember(state.mode) { ContextLatch() }
+    val shown = androidx.compose.runtime.remember(latch) { androidx.compose.runtime.mutableStateOf<com.spaceview.engine.MeasureContext?>(null) }
+    val reading = state.reading
+    val points = state.pointCount
+    androidx.compose.runtime.LaunchedEffect(latch, reading, points) {
+        shown.value = nextShownContext(latch, reading, points)
+    }
+    return shown.value
+}
+
+/** One step of [rememberShownContext] (pure): the latched context of [reading], or null (reset when no points). */
+internal fun nextShownContext(latch: ContextLatch, reading: Reading?, points: Int): com.spaceview.engine.MeasureContext? {
+    if (reading == null) {
+        if (points == 0) latch.reset()
+        return null
+    }
+    return latch.update(MeasureFormatter.kindOf(reading.mode), reading.primary.value)
 }

@@ -5,11 +5,18 @@
     <!-- Camera is the only runtime (dangerous) permission. It is requested when the user opens
          Measure or Scan. Everything else below is a normal install-time permission for ads;
          ci/allowed-permissions.txt must match the merged release manifest. -->
-    <!-- The camera is genuinely required (AR Required), so lint's ChromeOS advice to mark the
-         implied camera feature optional does not apply. -->
+    <!-- Every tool needs the camera (AR, or the Lite photo measure, tilt distance and height), so it stays a
+         required feature: lint's ChromeOS advice to mark the implied camera feature optional does not apply. -->
     <uses-permission
         android:name="android.permission.CAMERA"
         tools:ignore="PermissionImpliesUnsupportedChromeOsHardware" />
+
+    <!-- PLAN v4 Save to Photos (app/common/GalleryExport.kt): MediaStore needs no permission on Android 10+ (API 29).
+         Android 7 to 9 write Pictures/SpaceView through this permission, asked only when the user taps Save to Photos.
+         Listed in ci/allowed-permissions.txt. -->
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
 
     <!-- AdMob + UMP consent (M5). Keep ci/allowed-permissions.txt in sync with the merged manifest. -->
     <uses-permission android:name="android.permission.INTERNET" />
@@ -47,11 +54,16 @@
         android:name="android.permission.WAKE_LOCK"
         tools:node="remove" />
 
-    <!-- AR Required: Play lists the app only on ARCore-certified devices and installs
-         Google Play Services for AR together with it. -->
+    <!-- PLAN v4 (2026-12-17): AR Optional, superseding the 2026-11-02 "AR Required" decision. Play lists the app on
+         every phone; ARCore-certified phones get the AR tools (ArSupportMonitor + ArGate offer the Google Play
+         Services for AR install), the rest get the Lite tools. -->
     <uses-feature
         android:name="android.hardware.camera.ar"
-        android:required="true" />
+        android:required="false" />
+    <!-- The Lite tools use the plain camera and the motion sensors; neither may filter phones out on Play. -->
+    <uses-feature
+        android:name="android.hardware.sensor.accelerometer"
+        android:required="false" />
 
     <application
         android:name=".SpaceViewApplication"
@@ -67,10 +79,11 @@
         android:theme="@style/Theme.SpaceView"
         tools:targetApi="36">
 
-        <!-- SceneView's library manifest declares "optional"; SpaceView v1 is AR Required. -->
+        <!-- AR Optional (PLAN v4): Play does not install Google Play Services for AR with the app; ArGate offers it
+             on a certified phone when an AR tool is opened. tools:replace keeps the value whatever a library says. -->
         <meta-data
             android:name="com.google.ar.core"
-            android:value="required"
+            android:value="optional"
             tools:replace="android:value" />
 
         <!-- AdMob app ID: Google's test ID in debug, ADMOB_APP_ID in release (app/build.gradle.kts). -->

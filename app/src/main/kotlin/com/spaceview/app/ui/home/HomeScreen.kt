@@ -42,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.spaceview.app.R
+import com.spaceview.app.common.ArSupport
 import com.spaceview.app.common.InstrumentCard
 import com.spaceview.app.ui.theme.SpaceViewTheme
 import com.spaceview.ar.MeasureMode
@@ -63,6 +64,13 @@ fun HomeScreen(
     onDistance: () -> Unit = {},
     /** N2: the gallery-cap check behind "Scan an object" is running (it can wait for the entitlement at cold start). */
     scanChecking: Boolean = false,
+    /** PLAN v4: AR tools only on an ARCore phone; the Lite tools otherwise (never an AR screen there). */
+    arSupport: ArSupport = ArSupport.SUPPORTED,
+    onRetryArCheck: () -> Unit = {},
+    onLevel: () -> Unit = {},
+    onPhotoMeasure: () -> Unit = {},
+    onTiltMeasure: () -> Unit = {},
+    onManualEntry: () -> Unit = {},
 ) {
     Surface(modifier = modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
@@ -85,34 +93,74 @@ fun HomeScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.semantics { heading() },
             )
-            ModeRow(R.string.home_distance, R.string.home_distance_detail) { onMeasure(MeasureMode.DISTANCE) }
-            ModeRow(R.string.home_height, R.string.home_height_detail) { onMeasure(MeasureMode.HEIGHT) }
-            ModeRow(R.string.home_rectangle, R.string.home_rectangle_detail) { onMeasure(MeasureMode.RECTANGLE) }
-            ModeRow(R.string.home_rangefinder, R.string.home_rangefinder_detail) { onDistance() }
-            RowCard(
-                stringResource(R.string.home_scan_object),
-                stringResource(if (scanChecking) R.string.home_checking else R.string.home_scan_object_detail),
-                onClick = onScan,
-                busy = scanChecking,
-            )
+            if (arSupport.allowsAr) {
+                ModeRow(R.string.home_distance, R.string.home_distance_detail) { onMeasure(MeasureMode.DISTANCE) }
+                ModeRow(R.string.home_height, R.string.home_height_detail) { onMeasure(MeasureMode.HEIGHT) }
+                ModeRow(R.string.home_rectangle, R.string.home_rectangle_detail) { onMeasure(MeasureMode.RECTANGLE) }
+                ModeRow(R.string.home_rangefinder, R.string.home_rangefinder_detail) { onDistance() }
+                RowCard(
+                    stringResource(R.string.home_scan_object),
+                    stringResource(if (scanChecking) R.string.home_checking else R.string.home_scan_object_detail),
+                    onClick = onScan,
+                    busy = scanChecking,
+                )
+                // Gate v5: the camera-and-sensor tools on every phone, so a user who declines the Google Play Services
+                // for AR install (or can't get it) still has photo and tilt measuring.
+                ModeRow(R.string.lite_level_title, R.string.lite_level_detail, onClick = onLevel)
+                ModeRow(R.string.lite_photo_title, R.string.lite_photo_detail, onClick = onPhotoMeasure)
+                ModeRow(R.string.lite_tilt_title, R.string.lite_tilt_detail, onClick = onTiltMeasure)
+                ModeRow(R.string.lite_manual_title, R.string.lite_manual_detail, onClick = onManualEntry)
+            } else {
+                LiteTools(arSupport, onRetryArCheck, onLevel, onPhotoMeasure, onTiltMeasure, onManualEntry)
+            }
             ModeRow(R.string.home_gallery, R.string.home_gallery_detail, onClick = onGallery)
             Spacer(Modifier.height(4.dp))
-            CalibrationRow(onCalibrate)
+            if (arSupport.allowsAr) CalibrationRow(onCalibrate)
             ModeRow(R.string.home_history, R.string.home_history_detail, onClick = onHistory)
             Spacer(Modifier.height(8.dp))
-            Button(
-                onClick = { onMeasure(MeasureMode.DISTANCE) },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
-                shape = MaterialTheme.shapes.medium,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = SpaceViewTheme.colors.signal,
-                    contentColor = SpaceViewTheme.colors.onSignal,
-                ),
-            ) {
-                Text(stringResource(R.string.home_start_measuring), style = MaterialTheme.typography.titleMedium)
+            if (arSupport != ArSupport.CHECKING) {
+                Button(
+                    onClick = { if (arSupport.allowsAr) onMeasure(MeasureMode.DISTANCE) else onPhotoMeasure() },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+                    shape = MaterialTheme.shapes.medium,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = SpaceViewTheme.colors.signal,
+                        contentColor = SpaceViewTheme.colors.onSignal,
+                    ),
+                ) {
+                    Text(stringResource(R.string.home_start_measuring), style = MaterialTheme.typography.titleMedium)
+                }
             }
         }
     }
+}
+
+/**
+ * The tools of a phone without ARCore (PLAN v4 Lite mode), or while the check runs or failed. The note says plainly
+ * why the AR tools are missing; a failed check can be retried (often it only needed the network once).
+ */
+@Composable
+private fun LiteTools(
+    arSupport: ArSupport,
+    onRetryArCheck: () -> Unit,
+    onLevel: () -> Unit,
+    onPhotoMeasure: () -> Unit,
+    onTiltMeasure: () -> Unit,
+    onManualEntry: () -> Unit,
+) {
+    when (arSupport) {
+        ArSupport.CHECKING -> RowCard(stringResource(R.string.lite_ar_checking), stringResource(R.string.lite_ar_checking_detail), onClick = {}, busy = true)
+        ArSupport.UNKNOWN -> RowCard(stringResource(R.string.lite_ar_unknown), stringResource(R.string.lite_ar_unknown_detail), onClick = onRetryArCheck)
+        else -> Text(
+            stringResource(R.string.lite_ar_unsupported_note),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    ModeRow(R.string.lite_photo_title, R.string.lite_photo_detail, onClick = onPhotoMeasure)
+    ModeRow(R.string.lite_tilt_title, R.string.lite_tilt_detail, onClick = onTiltMeasure)
+    ModeRow(R.string.lite_level_title, R.string.lite_level_detail, onClick = onLevel)
+    ModeRow(R.string.lite_manual_title, R.string.lite_manual_detail, onClick = onManualEntry)
 }
 
 @Composable
@@ -201,5 +249,13 @@ private fun RowCard(title: String, detail: String, onClick: () -> Unit, busy: Bo
 private fun HomeScreenPreview() {
     SpaceViewTheme {
         HomeScreen(onMeasure = {}, onCalibrate = {}, onHistory = {}, onSettings = {}, onScan = {}, onGallery = {})
+    }
+}
+
+@Preview(name = "Lite", showBackground = true)
+@Composable
+private fun HomeScreenLitePreview() {
+    SpaceViewTheme {
+        HomeScreen(onMeasure = {}, onCalibrate = {}, onHistory = {}, onSettings = {}, onScan = {}, onGallery = {}, arSupport = ArSupport.UNSUPPORTED)
     }
 }

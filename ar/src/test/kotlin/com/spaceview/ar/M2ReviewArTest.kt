@@ -157,11 +157,13 @@ class M2ReviewArTest {
     private val boxTopHit = HitSample(Vec3(0.0, 0.4, -0.8), Vec3.UP, HitKind.FEATURE_POINT, Vec3(0.0, 0.4, -0.8).distanceTo(camera))
 
     @Test fun boxTopIsNotReplacedByTheFloorBehindIt() {
-        // Without a hit the floor dominates the cone (the review's failure: the fit wins).
+        // Without a hit the floor dominates the cone's fit (the review's failure); since PLAN v4 (12-09 occlusion rule)
+        // the box-top points in front of that fit win, or nothing does: never the floor behind the box.
         val noHint = LocalSurfaceModel()
         boxOnFloor(noHint)
-        val floorFit = SurfaceChooser.choose(null, noHint, toBoxTop, camera, 1L)!!
-        assertEquals(0.0, floorFit.position.y, 0.01)
+        val noHintChoice = SurfaceChooser.choose(null, noHint, toBoxTop, camera, 1L)
+        assertNotNull("the box top in front of the floor fit must win (gate v7: pinned)", noHintChoice)
+        assertEquals(0.4, noHintChoice!!.position.y, 0.01)
 
         // With the feature hit on the box top, the depth band keeps only box-top points: the fit refines it.
         val model = LocalSurfaceModel()

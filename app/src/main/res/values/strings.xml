@@ -85,7 +85,7 @@
     <string name="result_calibrated">Calibrated on %1$s</string>
     <string name="result_not_square">Corners are %1$s° off square. Check the corners.</string>
     <string name="result_tip_title">Tip</string>
-    <string name="tip_move_closer">Move closer. Under 1 m away is best.</string>
+    <string name="tip_move_closer">Move closer. Under 1.5 m (5 ft) away is best.</string>
     <string name="tip_add_light">Add light. Turn on a lamp or move near a window.</string>
     <string name="tip_hold_still">Hold the phone still for a second at each point.</string>
     <string name="tip_face_surface">Face the surface more directly.</string>

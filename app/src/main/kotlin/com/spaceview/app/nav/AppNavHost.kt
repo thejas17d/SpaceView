@@ -53,6 +53,13 @@ import com.spaceview.app.scan.imaging.mlKitSubjectSegmenter
 import com.spaceview.app.settings.SettingsRoute
 import com.spaceview.app.smart.mlKitObjectNamer
 import com.spaceview.app.ui.home.HomeScreen
+import com.spaceview.app.common.ArSupport
+import com.spaceview.app.lite.LiteRoutes
+import com.spaceview.app.lite.liteDestinations
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.withFrameNanos
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.spaceview.ar.MeasureMode
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -121,6 +128,13 @@ fun AppNavHost(navController: NavHostController = rememberNavController()) {
             }
         }
     }
+    // PLAN v4 (AR Optional): AR routes open only on an ARCore phone. Checked after the first frame (startup stays light).
+    val arSupport by container.arSupport.state.collectAsState()
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        container.arSupport.refresh()
+    }
+    val arOk = { container.arSupport.state.value.allowsAr }
     // Wait for the first DataStore answer so we never flash the wrong start screen.
     val onboardingDone by produceState<Boolean?>(initialValue = null) {
         value = container.appSettings.onboardingCompleted.first()
@@ -144,32 +158,47 @@ fun AppNavHost(navController: NavHostController = rememberNavController()) {
                 onCalibrateNow = {
                     if (stillOnTop()) {
                         navController.navigate(Routes.HOME) { popUpTo(Routes.ONBOARDING) { inclusive = true } }
-                        navController.navigate(Routes.CALIBRATE)
+                        if (arOk()) navController.navigate(Routes.CALIBRATE)
                     }
                 },
             )
         }
         composable(Routes.HOME) { entry ->
             NonArScreenAdEffect(ads)
+            // Gate v5: re-check AR support on every return to Home (cheap, one check at a time), so an offline first
+            // start or a newly installed Google Play Services for AR is picked up without restarting the app.
+            LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { scope.launch { container.arSupport.refresh() } }
             HomeScreen(
-                onMeasure = { mode -> entry.ifResumed { navController.navigate(Routes.measure(mode)) } },
-                onCalibrate = { entry.ifResumed { navController.navigate(Routes.CALIBRATE) } },
+                onMeasure = { mode -> if (arOk()) entry.ifResumed { navController.navigate(Routes.measure(mode)) } },
+                onCalibrate = { if (arOk()) entry.ifResumed { navController.navigate(Routes.CALIBRATE) } },
                 onHistory = { entry.ifResumed { navController.navigate(Routes.HISTORY) } },
                 onSettings = { entry.ifResumed { navController.navigate(Routes.SETTINGS) } },
-                onScan = { startScan(entry) },
+                onScan = { if (arOk()) startScan(entry) },
                 scanChecking = scanChecking,
                 onGallery = { entry.ifResumed { navController.navigate(Routes.GALLERY) } },
-                onDistance = { entry.ifResumed { navController.navigate(Routes.DISTANCE) } },
+                onDistance = { if (arOk()) entry.ifResumed { navController.navigate(Routes.DISTANCE) } },
+                arSupport = arSupport,
+                onRetryArCheck = { scope.launch { container.arSupport.refresh() } },
+                onLevel = { entry.ifResumed { navController.navigate(LiteRoutes.LEVEL) } },
+                onPhotoMeasure = { entry.ifResumed { navController.navigate(LiteRoutes.PHOTO) } },
+                onTiltMeasure = { entry.ifResumed { navController.navigate(LiteRoutes.TILT) } },
+                onManualEntry = { entry.ifResumed { navController.navigate(LiteRoutes.MANUAL) } },
             )
         }
         composable(Routes.DISTANCE) { entry ->
             // An AR screen: no ad or consent form may open over it (PLAN v3 review MAJOR 1). It saves nothing, so no
             // visit tracker.
             ArScreenAdGuard(ads)
-            val vm = viewModel { RangefinderViewModel(container.measureSettings, container.appSettings) }
-            RangefinderRoute(onBack = { navController.popFrom(entry) }, viewModel = vm)
+            ArOnly(arSupport, onUnsupported = { navController.popFrom(entry) }) {
+                val vm = viewModel { RangefinderViewModel(container.measureSettings, container.appSettings) }
+                RangefinderRoute(onBack = { navController.popFrom(entry) }, viewModel = vm)
+            }
         }
         composable(Routes.SCAN) { entry ->
+            if (arSupport == ArSupport.UNSUPPORTED) {
+                LaunchedEffect(entry.id) { navController.popFrom(entry) }
+                return@composable
+            }
             val vm = viewModel {
                 ScanViewModel(
                     savedState = createSavedStateHandle(),
@@ -247,22 +276,26 @@ fun AppNavHost(navController: NavHostController = rememberNavController()) {
                 }
             }
             BackHandler(onBack = close)
-            MeasureRoute(
-                initialMode = Routes.parseMode(entry.arguments?.getString(Routes.ARG_MODE)),
-                startWithCalibration = false,
-                viewModel = vm,
-                onClose = close,
-            )
+            ArOnly(arSupport, onUnsupported = close) {
+                MeasureRoute(
+                    initialMode = Routes.parseMode(entry.arguments?.getString(Routes.ARG_MODE)),
+                    startWithCalibration = false,
+                    viewModel = vm,
+                    onClose = close,
+                )
+            }
         }
         composable(Routes.CALIBRATE) { entry ->
             val vm = viewModel { MeasureViewModel(container.measureSettings, container.appSettings, container.history, container.clock, container.arcoreVersion) }
             ArScreenAdGuard(ads)
-            MeasureRoute(
-                initialMode = MeasureMode.DISTANCE,
-                startWithCalibration = true,
-                viewModel = vm,
-                onClose = { navController.popFrom(entry) },
-            )
+            ArOnly(arSupport, onUnsupported = { navController.popFrom(entry) }) {
+                MeasureRoute(
+                    initialMode = MeasureMode.DISTANCE,
+                    startWithCalibration = true,
+                    viewModel = vm,
+                    onClose = { navController.popFrom(entry) },
+                )
+            }
         }
         composable(Routes.HISTORY) { entry ->
             NonArScreenAdEffect(ads)
@@ -276,7 +309,8 @@ fun AppNavHost(navController: NavHostController = rememberNavController()) {
                 viewModel = vm,
                 onOpen = { id -> entry.ifResumed { navController.navigate(Routes.galleryItem(id)) } },
                 onBack = { navController.popFrom(entry) },
-                onScan = { startScan(entry) },
+                // Lite phones: no scan (it is an AR flow); the empty state then has no Scan button.
+                onScan = if (arSupport.allowsAr) ({ startScan(entry) }) else null,
             )
         }
         composable(
@@ -288,20 +322,30 @@ fun AppNavHost(navController: NavHostController = rememberNavController()) {
             val vm = viewModel { GalleryItemViewModel(id, container.galleryRepository, container.appSettings) }
             GalleryItemScreen(
                 viewModel = vm,
-                onPlace = { entry.ifResumed { navController.openPlace(id) } },
+                onPlace = { if (arOk()) entry.ifResumed { navController.openPlace(id) } },
+                placeAvailable = arSupport.allowsAr,
                 onBack = { navController.popFrom(entry) },
             )
         }
         composable(Routes.SETTINGS) { entry ->
             NonArScreenAdEffect(ads)
             SettingsRoute(
-                onRecalibrate = { entry.ifResumed { navController.navigate(Routes.CALIBRATE) } },
+                onRecalibrate = if (arSupport.allowsAr) ({ entry.ifResumed { navController.navigate(Routes.CALIBRATE) } }) else null,
                 onBack = { navController.popFrom(entry) },
                 onOpenPaywall = { feature -> entry.ifResumed { navController.openPaywall(feature) } },
                 onOpenHelp = { entry.ifResumed { navController.openHelp() } },
                 onOpenAbout = { entry.ifResumed { navController.openAbout() } },
             )
         }
+        // PLAN v4 Lite tools (Builder B): Level, photo measure, tilt distance / height, manual entry. No AR session.
+        liteDestinations(
+            navController = navController,
+            container = container,
+            ads = ads,
+            popFrom = { e -> navController.popFrom(e) },
+            onManualSaved = { id -> navController.navigate(Routes.galleryItem(id)) { popUpTo(Routes.HOME) } },
+            onOpenPaywall = { navController.openPaywall(it) },
+        )
         // M5 remainder (Builder B): Help / FAQ and About, from Settings.
         helpAndAboutDestinations(navController)
         // M4 Place in room (Builder A): AR screen with its own ArScreenAdGuard; Free (K2/K5/D7).
@@ -312,4 +356,18 @@ fun AppNavHost(navController: NavHostController = rememberNavController()) {
         // Pro paywall (Builder B): no ad effect on this screen.
         paywallDestination(onClose = { navController.popIfOn(PaywallDestination.ROUTE_PATTERN) })
     }
+}
+
+/**
+ * PLAN v4: an AR destination's content only where AR may run. On a phone known not to support ARCore (a restored back
+ * stack, a stale tap) nothing AR is composed and the screen closes itself. While the check is still running, ArGate
+ * inside the content does its own availability check before any session.
+ */
+@Composable
+private fun ArOnly(support: ArSupport, onUnsupported: () -> Unit, content: @Composable () -> Unit) {
+    if (support == ArSupport.UNSUPPORTED) {
+        LaunchedEffect(Unit) { onUnsupported() }
+        return
+    }
+    content()
 }

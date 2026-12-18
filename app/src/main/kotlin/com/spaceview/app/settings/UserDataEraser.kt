@@ -23,7 +23,9 @@ data class EraseResult(
  * - History (every saved measurement),
  * - the Gallery (rows, models, photos, thumbnails, and SpaceView's own cache folders: share copies and Place boxes),
  * - calibration and the other measuring settings (depth, the safety notice),
- * - app settings (units, sounds; onboarding stays finished).
+ * - app settings (units, sounds; onboarding stays finished),
+ * - the Lite tools' settings (Level calibration, phone height) and the last Lite photo (PLAN v4), with the measuring
+ *   settings step.
  *
  * Deliberately **not** touched:
  * - the Play subscription and the cached Pro entitlement (Play owns the subscription; deleting the cache would only
@@ -43,12 +45,13 @@ class UserDataEraser(
     private val gallery: GalleryRepository,
     private val measureSettings: MeasureSettingsRepository,
     private val appSettings: SettingsRepository,
+    private val clearLite: () -> Unit = {},
 ) {
     suspend fun eraseAll(): EraseResult = withContext(NonCancellable) {
         EraseResult(
             history = history.clearAll(),
             gallery = gallery.deleteAll(),
-            measureSettings = step { measureSettings.clearAll() },
+            measureSettings = step { measureSettings.clearAll(); clearLite() },
             appSettings = step { appSettings.resetPreferences() },
         )
     }

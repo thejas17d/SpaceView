@@ -94,6 +94,15 @@ fun HelpScreen(
                 Paragraph(R.string.help_wall_fallback)
                 Paragraph(R.string.help_wall_tips)
             }
+            HelpSection(R.string.help_lite_title) {
+                Paragraph(R.string.help_lite_body)
+                Paragraph(R.string.help_lite_photo)
+                Paragraph(R.string.help_lite_tilt)
+                Paragraph(R.string.help_lite_level)
+            }
+            HelpSection(R.string.help_photos_title) {
+                Paragraph(R.string.help_photos_body)
+            }
             HelpSection(R.string.help_templates_title) {
                 Paragraph(R.string.help_templates_body)
             }

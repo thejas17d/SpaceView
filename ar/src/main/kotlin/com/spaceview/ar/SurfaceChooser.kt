@@ -29,6 +29,11 @@ internal class ChosenPoint(
     val extraSigmaM: Double = 0.0,
     val extraCovariance: com.spaceview.engine.Cov3? = null,
 ) {
+    /** This point with [sigmaM] more isotropic localisation σ, in quadrature with its [extraSigmaM]. */
+    fun withExtraSigma(sigmaM: Double): ChosenPoint = if (extraCovariance != null || !(sigmaM > 0)) this else ChosenPoint(
+        position, normal, kind, range, planeBiasRel, aimInflation, kotlin.math.sqrt(extraSigmaM * extraSigmaM + sigmaM * sigmaM), null,
+    )
+
     /** [base] (the plain aim localisation at this point's range) with [aimInflation] and [extraSigmaM] applied. */
     fun localisation(base: com.spaceview.engine.LocalisationInput?): com.spaceview.engine.LocalisationInput? {
         if (base == null || extraCovariance != null) return null
@@ -67,7 +72,11 @@ internal object SurfaceChooser {
     ): ChosenPoint? {
         // W10 (research C5): an ARCore plane is not exact either: it carries max(1 mm, 0.5 % of range) of plane σ.
         if (hit != null && hit.kind == HitKind.PLANE) {
-            return ChosenPoint(hit.position, hit.normal, HitKind.PLANE, hit.distance, SupportPlane.biasRel(hit.distance))
+            // 2026-12-09: plane polygons ignore occlusion. When ARCore gave no depth / feature hit, the raw points under
+            // the crosshair are the only evidence that a nearer object (a laptop over the floor) hides the plane.
+            val occluder = surface.occluderInFront(ray, nowNs, hit.position, hit.normal, hit.distance)
+                ?: return ChosenPoint(hit.position, hit.normal, HitKind.PLANE, hit.distance, SupportPlane.biasRel(hit.distance))
+            return nearer(occluder, surface, ray, cameraPosition, nowNs)
         }
         // W10 (research C6, ARKit "existing plane, infinite"): outside the plane's polygon, the plane is used only when a
         // depth / feature hit agrees with it closely, i.e. the object under the crosshair is a thin sheet on it.
@@ -80,9 +89,34 @@ internal object SurfaceChooser {
         }
         surface.update(ray, nowNs, hit?.distance)
         val fitted = surface.intersect(ray, cameraPosition)
+        if (fitted != null && hit == null) {
+            // A fit without a raw hit may be the dominant (deeper) layer of the cone: the same occlusion rule applies.
+            val occluder = surface.occluderInFront(ray, nowNs, fitted.position, fitted.normal, fitted.range)
+            if (occluder != null) return nearer(occluder, surface, ray, cameraPosition, nowNs)
+        }
         if (fitted != null && (hit == null || abs(fitted.range - hit.distance) <= tolerance(hit.distance))) {
             return ChosenPoint(fitted.position, fitted.normal, HitKind.FITTED_SURFACE, fitted.range, fitted.planeBiasRel)
         }
         return hit?.let { ChosenPoint(it.position, it.normal, it.kind, it.distance, 0.0) }
     }
+
+    /**
+     * The surface in front of an occluded one: our fit at the occluder's depth when it agrees with it, else the occluder's
+     * own median point with its spread as an extra σ (never smaller than the points' scatter), else nothing ("Can't find a
+     * surface" is honest; the floor behind the object is not).
+     */
+    private fun nearer(occluder: Occluder, surface: LocalSurfaceModel, ray: Ray, cameraPosition: Vec3, nowNs: Long): ChosenPoint? {
+        surface.update(ray, nowNs, occluder.range)
+        val fitted = surface.intersect(ray, cameraPosition)
+        if (fitted != null && abs(fitted.range - occluder.range) <= max(tolerance(occluder.range), 2 * occluder.sigmaM)) {
+            return ChosenPoint(fitted.position, fitted.normal, HitKind.FITTED_SURFACE, fitted.range, fitted.planeBiasRel)
+        }
+        if (occluder.count < OCCLUDER_POINT_MIN) return null
+        return ChosenPoint(
+            ray.pointAt(occluder.range), null, HitKind.FEATURE_POINT, occluder.range, 0.0, extraSigmaM = occluder.sigmaM,
+        )
+    }
+
+    /** An occluder without a fitted plane becomes the point only with at least this many samples (bench-tunable). */
+    const val OCCLUDER_POINT_MIN = 12
 }

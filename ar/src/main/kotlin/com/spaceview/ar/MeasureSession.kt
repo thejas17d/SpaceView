@@ -66,6 +66,7 @@ import kotlin.math.abs
  *   rectangle finder wait for it; a tap on "+" still places its point (2026-12-01), see [provisional].
  * @property provisional points were placed before the warm-up sweep was done and it still isn't: the reading carries the
  *   wider warm-up ± until the user moves the phone (coach "move to confirm the size").
+ * @property snap PLAN v4: the crosshair is snapped to an image edge or corner this frame (main-owned), else null.
  */
 data class MeasureState(
     val mode: MeasureMode = MeasureMode.DISTANCE,
@@ -91,6 +92,7 @@ data class MeasureState(
     val rangeAdvice: RangeAdvice = RangeAdvice.OK,
     val warmingUp: Boolean = false,
     val provisional: Boolean = false,
+    val snap: com.spaceview.engine.rect.SnapKind? = null,
 ) {
     val requiredPoints: Int get() = mode.requiredPoints
 }
@@ -171,6 +173,13 @@ class OverlayFrame {
     var pointsVisible = true
     var mode: MeasureMode = MeasureMode.DISTANCE
     var hidden = false
+
+    /** PLAN v4: the aim snapped to an edge / corner: its view pixel, kind and edge direction (view, unit); null kind = none. */
+    var snapKind: com.spaceview.engine.rect.SnapKind? = null
+    var snapX = 0f
+    var snapY = 0f
+    var snapDirX = 0f
+    var snapDirY = 0f
 }
 
 /**
@@ -341,6 +350,12 @@ class MeasureSession(
     /** Where "+" was tapped (main thread): the point is placed here or not at all, never where the crosshair went later. */
     private var tapTarget: Vec3? = null
 
+    /**
+     * PLAN v4: snap the "+" aim to a strong edge / corner of the camera image (Apple Measure style). Main thread; a
+     * Settings switch may turn it off.
+     */
+    var snapEnabled: Boolean = true
+
     init {
         scope.launch(worker) { runWorker() }
     }
@@ -504,6 +519,7 @@ class MeasureSession(
         var depth: DepthPatch? = null
         var optics: OpticsSample? = null
         var extended: ArHit? = null
+        var snap: AppliedSnap? = null
         if (tracking == CameraTracking.TRACKING) {
             // Camera-image intrinsics (fixed for the session's camera config): the aim error is
             // defined in camera-image pixels, never in view pixels (M2 review B1).
@@ -519,6 +535,15 @@ class MeasureSession(
             val hits = FrameReaders.centreHits(frame, centreX, centreY)
             hit = hits?.best
             extended = hits?.extendedPlane
+            // PLAN v4: Apple-Measure-style snapping of the aim to an edge / corner on the same surface.
+            val h0 = hit
+            if (snapEnabled && h0 != null && frozenCapture == null && endpoints.size < mode.requiredPoints && !aimsW5(mode, endpoints.size)) {
+                snap = ManualSnap.trySnap(frame, vp, h0, centreX, centreY, viewPxPerImagePx, wasSnapped = overlay.snapKind != null)
+                snap?.let {
+                    hit = it.hit
+                    extended = null
+                }
+            }
             if (!warmUpDone) {
                 warmUp.add(cameraPose)
                 if (warmUp.ready) warmUpDone = true
@@ -568,7 +593,8 @@ class MeasureSession(
         sample.reason = reason
         sample.cameraPose = cameraPose
         sample.light = light
-        sample.centreRay = vp.centreRay()
+        sample.centreRay = snap?.ray ?: vp.centreRay()
+        sample.snapSigmaPx = snap?.sigmaPx ?: 0.0
         sample.hit = hit?.let { HitSample(it.position, it.normal, it.kind, it.distance) }
         sample.cloudCount = cloudCount
         sample.depth = depth
@@ -597,14 +623,23 @@ class MeasureSession(
         overlay.live = if (endpoints.size < mode.requiredPoints && tracking == CameraTracking.TRACKING) {
             // W5: the height top / box top / far base is not the raw hit: never fall back to the hit for those.
             val aimed = liveAim?.takeIf { SystemClock.elapsedRealtimeNanos() - liveAimWallNs < STALE_NS }
+            // PLAN v4 (12-09 recording): never the raw ARCore hit. The worker may have refused it (a plane behind a nearer
+            // object), and a line to it under "Can't find a surface" showed a value nobody could trust.
+            val spot = liveSpot?.takeIf { SystemClock.elapsedRealtimeNanos() - it.wallNs < STALE_NS }?.position
             candidate?.takeIf { frame.timestamp - it.timestampNs < STALE_NS }?.data?.point?.position
-                ?: aimed ?: hit?.position?.takeIf { !aimsW5(mode, endpoints.size) }
+                ?: aimed ?: spot?.takeIf { !aimsW5(mode, endpoints.size) }
         } else {
             null
         }
         overlay.pointsVisible = allTracking && !anyUnanchored && tracking == CameraTracking.TRACKING
         overlay.mode = mode
         overlay.hidden = frozenCapture != null
+        overlay.snapKind = snap?.kind
+        if (snap != null) {
+            overlay.snapX = snap.viewX; overlay.snapY = snap.viewY
+            overlay.snapDirX = snap.dirX; overlay.snapDirY = snap.dirY
+        }
+        if (_state.value.snap != snap?.kind) _state.update { it.copy(snap = snap?.kind) }
         onOverlayChanged?.invoke()
     }
 
@@ -1199,7 +1234,7 @@ class MeasureSession(
                     }
                 }
                 var tooSteep = false
-                val chosen = if (tracked && ray != null) {
+                val chosenRaw = if (tracked && ray != null) {
                     when (val aimed = chooseW5(s, ray, surface)) {
                         is HeightAim.Top.Point -> aimed.chosen
                         HeightAim.Top.TooSteep -> { tooSteep = true; null }
@@ -1214,6 +1249,13 @@ class MeasureSession(
                     }
                 } else {
                     null
+                }
+                // PLAN v4: a snapped aim adds the snapped feature's own image σ (never shrinks the aim error).
+                val focal = s.intrinsics?.focalPx
+                val chosen = if (chosenRaw != null && s.snapSigmaPx > 0 && focal != null && focal > 0) {
+                    chosenRaw.withExtraSigma(s.snapSigmaPx * chosenRaw.range / focal)
+                } else {
+                    chosenRaw
                 }
                 if (aimsW5(s.mode, s.endpoints.size) || chosen?.kind == HitKind.GROUND) {
                     liveAim = chosen?.position
@@ -1423,6 +1465,8 @@ class MeasureSession(
         var extended: HitSample? = null
         /** [sessionEpoch] when filled. */
         var epoch = 0
+        /** PLAN v4: the aim was snapped this frame; the snapped feature's image σ (CPU-image px), else 0. */
+        var snapSigmaPx = 0.0
     }
 
     companion object {

@@ -1,5 +1,10 @@
 package com.spaceview.app.history
 
+import androidx.compose.runtime.rememberCoroutineScope
+import com.spaceview.app.common.PhotoCardSpec
+import com.spaceview.app.common.labelRes
+import com.spaceview.app.common.photoCardFooter
+import com.spaceview.app.common.rememberSaveCardToPhotos
 import com.spaceview.app.common.spokenText
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.layout.Arrangement
@@ -196,6 +201,7 @@ fun HistoryScreen(viewModel: HistoryViewModel, onBack: () -> Unit) {
     val deletedText = stringResource(R.string.history_deleted)
     val undoText = stringResource(R.string.history_undo)
     val failedText = stringResource(R.string.history_delete_failed)
+    val scope = rememberCoroutineScope()
     // One Undo at a time: a new delete replaces the snackbar (the view model has already committed the earlier row).
     // Leaving the screen cancels this; the view model then commits in onCleared.
     LaunchedEffect(state.undoableId) {
@@ -228,7 +234,9 @@ fun HistoryScreen(viewModel: HistoryViewModel, onBack: () -> Unit) {
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(state.rows, key = { it.id }) { row -> HistoryItem(row, onDelete = { viewModel.delete(row.id) }) }
+                    items(state.rows, key = { it.id }) { row ->
+                        HistoryItem(row, onDelete = { viewModel.delete(row.id) }, onMessage = { msg -> scope.launch { snackbar.showSnackbar(msg) } })
+                    }
                 }
                 // Between the list and the banner: a snackbar never covers the ad (AdMob placement policy).
                 SnackbarHost(snackbar, Modifier.padding(horizontal = 8.dp))
@@ -246,7 +254,7 @@ fun HistoryScreen(viewModel: HistoryViewModel, onBack: () -> Unit) {
 }
 
 @Composable
-private fun HistoryItem(row: HistoryRow, onDelete: () -> Unit) {
+private fun HistoryItem(row: HistoryRow, onDelete: () -> Unit, onMessage: (String) -> Unit) {
     val deleteLabel = stringResource(R.string.history_delete)
     val kind = stringResource(
         when (row.kind) {
@@ -283,10 +291,24 @@ private fun HistoryItem(row: HistoryRow, onDelete: () -> Unit) {
                     }
                 }
             }
-            TextButton(
-                onClick = onDelete,
-                modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = deleteRowLabel },
-            ) { Text(deleteLabel) }
+            Column(horizontalAlignment = Alignment.End) {
+                // PLAN v4 Save to Photos: a card with the value and its ±, the badge and the date.
+                val saveCard = rememberSaveCardToPhotos(onMessage)
+                val notes = listOfNotNull(
+                    stringResource(R.string.photos_card_accuracy, stringResource(row.item.quality.labelRes())),
+                    if (row.item.calibrated) stringResource(R.string.history_calibrated) else null,
+                )
+                val spec = PhotoCardSpec(row.label ?: kind, listOfNotNull(row.valueText, row.areaText), notes, photoCardFooter(row.item.timestampMillis))
+                val saveLabel = stringResource(R.string.photos_save)
+                TextButton(
+                    onClick = { saveCard(null, false, spec, "History") },
+                    modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "$saveLabel, ${row.label ?: kind}" },
+                ) { Text(saveLabel) }
+                TextButton(
+                    onClick = onDelete,
+                    modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = deleteRowLabel },
+                ) { Text(deleteLabel) }
+            }
         }
     }
 }

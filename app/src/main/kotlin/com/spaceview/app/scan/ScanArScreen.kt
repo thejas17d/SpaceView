@@ -191,7 +191,7 @@ internal fun ScanArScreen(
             val finderListeners = remember(finder) { listOf<com.spaceview.ar.ArFrameListener>(finder) }
             ArCameraView(
                 session,
-                planeRenderer = frozen == null && step == ScanStep.OUTLINE,
+                planeRenderer = step == ScanStep.OUTLINE && com.spaceview.app.measure.showPlaneDots(frozen != null, scanState.surfaceSeen),
                 onSessionFailed = { sessionFailed = true },
                 extraListeners = finderListeners,
                 handsFree = handsFree,
@@ -319,7 +319,7 @@ private fun ScanHud(
                 Spacer(Modifier.height(64.dp))
                 Reticle(state, handsFree::progress)
                 Spacer(Modifier.height(8.dp))
-                LiveReadout(state, units, showLength = true)
+                LiveReadout(state, units, showLength = true, unitContext = com.spaceview.app.measure.rememberShownContext(state))
             }
         }
 

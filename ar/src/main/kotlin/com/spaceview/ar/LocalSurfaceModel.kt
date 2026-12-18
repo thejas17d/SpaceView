@@ -19,6 +19,15 @@ import kotlin.math.max
  */
 class LocalSurface(val fit: PlaneFit, val pointCount: Int, val timestampNs: Long)
 
+/**
+ * Evidence that something nearer than a surface lies on the reticle ray (2026-12-09 recording: a laptop over the floor).
+ *
+ * @property range robust (median) distance of the occluding points along the ray (m).
+ * @property count occluding points behind that median (buffered samples; the same feature may count more than once).
+ * @property sigmaM robust 1σ spread of their distances along the ray (m), never below [LocalSurfaceModel.OCCLUDER_SIGMA_FLOOR_M].
+ */
+class Occluder(val range: Double, val count: Int, val sigmaM: Double)
+
 /** Result of intersecting the reticle ray with a [LocalSurface]. */
 class SurfaceIntersection(
     val position: Vec3,
@@ -92,6 +101,10 @@ class LocalSurfaceModel(private val config: LocalSurfaceConfig = LocalSurfaceCon
     private var current: LocalSurface? = null
     private var lastHint: Double? = null
     private val near = ArrayList<Vec3>(256)
+    private val occT = DoubleArray(config.maxPoints)
+    private val occR = DoubleArray(config.maxPoints)
+    private val occKey = LongArray(config.maxPoints)
+    private val occIdx = IntArray(config.maxPoints)
 
     /** The latest accepted fit, if any. */
     val surface: LocalSurface? get() = current
@@ -196,7 +209,141 @@ class LocalSurfaceModel(private val config: LocalSurfaceConfig = LocalSurfaceCon
         return SurfaceIntersection(p, plane.normal, t, bias)
     }
 
-    private companion object {
-        const val MIN_RANGE = 0.1
+    /**
+     * 2026-12-09 (PLAN v4): ARCore plane polygons ignore occlusion, so a plane hit can lie **behind** a nearer object
+     * (the floor behind a laptop on the lap). Returns the nearer object when the buffered raw points (feature points and,
+     * when on, raw depth) in a narrow cone around [ray] show one clearly in front of the surface at [surfacePoint]:
+     * - nearer along the ray than [surfaceRange] by more than [occlusionMargin];
+     * - off the surface towards the camera by more than that margin (so the surface's own points, which a slanted cone
+     *   reaches at a shorter range, never count), when [surfaceNormal] is known;
+     * - at least [OCCLUDER_MIN_POINTS] of them, clustered around their median, and at least [OCCLUDER_MIN_SHARE] of all
+     *   the cone's points (a stray feature point repeated in the buffer is not an object).
+     * Null when there is no such evidence (the surface stands).
+     */
+    fun occluderInFront(ray: Ray, nowNs: Long, surfacePoint: Vec3, surfaceNormal: Vec3?, surfaceRange: Double): Occluder? {
+        if (!(surfaceRange > 0) || !surfaceRange.isFinite()) return null
+        val margin = occlusionMargin(surfaceRange)
+        val o = ray.origin
+        val d = ray.direction
+        // Normal facing the camera, so "in front" is positive.
+        val n = surfaceNormal?.let { if ((it dot (o - surfacePoint)) < 0) it * -1.0 else it }
+        var total = 0
+        var k = 0
+        for (i in 0 until size) {
+            if (nowNs - ts[i] > config.maxAgeNanos) continue
+            val rx = xs[i] - o.x; val ry = ys[i] - o.y; val rz = zs[i] - o.z
+            val t = rx * d.x + ry * d.y + rz * d.z
+            if (t < MIN_RANGE) continue
+            val px = rx - d.x * t; val py = ry - d.y * t; val pz = rz - d.z * t
+            val r = max(OCCLUDER_CONE_MIN_M, OCCLUDER_CONE_REL * t)
+            if (px * px + py * py + pz * pz > r * r) continue
+            total++
+            if (t >= surfaceRange - margin) continue
+            if (n != null) {
+                val h = (xs[i] - surfacePoint.x) * n.x + (ys[i] - surfacePoint.y) * n.y + (zs[i] - surfacePoint.z) * n.z
+                if (h <= margin) continue
+            }
+            occKey[k] = voxelKey(xs[i], ys[i], zs[i])
+            occIdx[k] = i
+            occT[k++] = t
+        }
+        if (k < OCCLUDER_MIN_POINTS || k < OCCLUDER_MIN_SHARE * total) return null
+        // The same feature sits in the buffer once per point cloud: count distinct places, not samples.
+        java.util.Arrays.sort(occKey, 0, k)
+        var distinct = 1
+        for (i in 1 until k) if (occKey[i] != occKey[i - 1]) distinct++
+        if (distinct < OCCLUDER_MIN_DISTINCT) return null
+        val med = median(occT, k)
+        for (i in 0 until k) occR[i] = abs(occT[i] - med)
+        val mad = 1.4826 * median(occR, k)
+        val band = max(SurfaceChooser.tolerance(med), 3 * mad)
+        var m = 0
+        val inBand = ArrayList<Vec3>(k)
+        for (i in 0 until k) if (abs(occT[i] - med) <= band) {
+            occR[m++] = occT[i]
+            val j = occIdx[i]
+            inBand += Vec3(xs[j], ys[j], zs[j])
+        }
+        if (m < OCCLUDER_MIN_POINTS) return null
+        val range = median(occR, m)
+        // Gate v6: the points must be a surface that the ray itself crosses in front, not a slab beside the ray (the floor
+        // in front of a wall when aiming just above the junction lies inside the cone, nearer, and off the wall plane).
+        if (!crossesRay(inBand, ray, range, surfaceRange - margin, band)) return null
+        for (i in 0 until m) occR[i] = abs(occR[i] - range)
+        val sigma = max(OCCLUDER_SIGMA_FLOOR_M, 1.4826 * median(occR, m))
+        return Occluder(range, m, sigma)
+    }
+
+    /**
+     * True when [pts] (in-band occluder points) block [ray] itself: a plane fitted to them meets the ray in front of the
+     * surface ([before]) and near their own range; with no trustworthy plane (too few or scattered points), they must
+     * at least surround the ray (their mean perpendicular offset small against their spread), not sit on one side.
+     */
+    private fun crossesRay(pts: List<Vec3>, ray: Ray, range: Double, before: Double, band: Double): Boolean {
+        val o = ray.origin
+        val d = ray.direction
+        val tol = config.inlierThreshold(range)
+        val fit = if (pts.size >= 8) {
+            PlaneFitter.ransac(pts, RansacConfig(tol, config.ransac.maxIterations, config.ransac.confidence, 6))
+        } else {
+            null
+        }
+        if (fit != null && fit.inlierRatio >= config.minInlierRatio && fit.rmsResidual <= config.rmsLimit(range)) {
+            val t = fit.plane.intersectDistance(ray, 0.05) ?: return false
+            return t > 0 && t < before && abs(t - range) <= max(band, 2 * tol)
+        }
+        var sx = 0.0; var sy = 0.0; var sz = 0.0; var spread = 0.0
+        for (p in pts) {
+            val r = p - o
+            val t = r dot d
+            val px = r.x - d.x * t; val py = r.y - d.y * t; val pz = r.z - d.z * t
+            sx += px; sy += py; sz += pz
+            spread += kotlin.math.sqrt(px * px + py * py + pz * pz)
+        }
+        val n = pts.size.toDouble()
+        val skew = kotlin.math.sqrt(sx * sx + sy * sy + sz * sz) / n
+        return skew <= OCCLUDER_MAX_SKEW * (spread / n)
+    }
+
+    /** A 3 mm voxel index of a point (21 bits per axis, ±3 km): repeated copies of one feature share it. */
+    private fun voxelKey(x: Double, y: Double, z: Double): Long {
+        fun q(v: Double) = (kotlin.math.floor(v / VOXEL_M).toLong() + (1L shl 20)) and 0x1FFFFF
+        return (q(x) shl 42) or (q(y) shl 21) or q(z)
+    }
+
+    private fun median(v: DoubleArray, n: Int): Double {
+        val s = v.copyOf(n)
+        s.sort()
+        return if (n % 2 == 1) s[n / 2] else (s[n / 2 - 1] + s[n / 2]) / 2
+    }
+
+    companion object {
+        private const val MIN_RANGE = 0.1
+
+        /** Occlusion cone radius around the reticle ray (m), absolute part … (tunable on the bench). */
+        const val OCCLUDER_CONE_MIN_M = 0.03
+
+        /** … and relative to the distance along the ray: narrower than the fit cone, only what is under the crosshair. */
+        const val OCCLUDER_CONE_REL = 0.05
+
+        /** Fewest occluding samples before a surface is called occluded. */
+        const val OCCLUDER_MIN_POINTS = 8
+
+        /** … at no fewer than this many distinct 3 mm places (one feature repeated in the buffer is not an object). */
+        const val OCCLUDER_MIN_DISTINCT = 4
+
+        private const val VOXEL_M = 0.003
+
+        /** Without a plane fit, occluder points must surround the ray: mean offset ≤ this × mean |offset|. */
+        const val OCCLUDER_MAX_SKEW = 0.5
+
+        /** Occluding samples must be at least this share of the cone's samples. */
+        const val OCCLUDER_MIN_SHARE = 0.25
+
+        /** Floor of an occluder's range σ (m). */
+        const val OCCLUDER_SIGMA_FLOOR_M = 0.006
+
+        /** A point is in front of a surface at [rangeM] when nearer (and off it) by more than this: max(1 cm, 3 %). */
+        fun occlusionMargin(rangeM: Double): Double = max(0.01, 0.03 * rangeM)
     }
 }

@@ -590,5 +590,38 @@ Run these on a depth phone and, if you have one, on a phone without depth. With 
 12. **Walk round it:** walk behind a standing box cutout. The back is a dark silhouette, not a mirrored photo.
 13. **Old items:** open an item saved before this build in Place. It still appears at its size; regenerated pictures are never black panels.
 
+## 29. PLAN v4 Builder B: AR Optional, Lite tools, Save to Photos (`docs/PLAN-v4-compat.md`)
+
+Needs two phones: an ARCore phone (e.g. the Pixel) and one **without** ARCore (a Redmi 12 or any phone not on Google's ARCore list). Android 9 or older is a bonus for item 14.
+
+**AR Optional:**
+1. **Install:** after the upload, Play Console → Device catalog lists the Redmi models as supported. On the non-ARCore phone the app installs from Play without installing Google Play Services for AR.
+2. **Home on the non-ARCore phone:** it shows the note "This phone doesn't support Google's AR…" and the Lite tools (Photo measure, Distance and height by tilt, Level, Type a size), plus Gallery and History. No Distance / Height / Rectangle / Rangefinder / Scan / Calibrate rows. "Start measuring" opens Photo measure.
+3. **No AR screen ever opens there:** Settings has no Recalibrate row; Gallery (empty) has no Scan button; a Gallery item shows "Place in my room needs a phone with AR" instead of the Place button. Onboarding's "Calibrate now" just goes Home.
+4. **Home on the ARCore phone:** unchanged AR tools, plus Level, Photo measure, Distance and height by tilt and Type a size (gate v5: they stay usable if the ARCore install is declined). With Google Play Services for AR uninstalled, Home still shows the AR tools and opening one offers the install (ArGate, as before).
+5. **First check offline:** clear the app's storage, turn on airplane mode, open the app. Either the AR tools (ARCore phone, if the check answers) or "Couldn't check AR support — tap to try again" with the Lite tools. Turn the network on and tap: the right Home appears. Later cold starts show the right Home at once (cached answer).
+
+**Level (both phones):**
+6. Lay the phone on a table: the bubble sits near the centre and reads e.g. "0.3° ± 1.0°" uncalibrated. Lift one side with a coin: the bubble moves to the high side and the slope in mm per m grows.
+7. Calibrate (two positions, half a turn apart, on the same spot): the ± drops to about 0.2°. Re-check on a surface you know is level (or flip test: reading and reading after a half turn agree within the ±).
+8. Stand the phone on its long edge against a door frame: the edge level shows the frame's lean. On a phone without a gyroscope the reading still works (it may be a little jumpier).
+
+**Photo measure (non-ARCore phone):**
+9. **Acceptance:** an A4 sheet and a bank card flat on a table, side by side; photo from about 40 cm, slightly from the side. Reference: Bank card; tap its 4 corners, then the A4's short side (21.0 cm) and long side (29.7 cm). Both true values must lie inside the shown ±. Drag the points with the magnifier: the ± gets smaller. Record the ± for a straight-on and a 45° photo.
+10. **Refusals:** measure something a metre away from the card: "Too uncertain to show" rather than a number. A box standing on the table measured at its top edge must be noted as wrong by the plane-only line (the screen always shows it).
+10a. **Oblique, long side away (gate V1):** A4 flat on a desk, photographed from a chair at about 50° with its 29.7 cm side pointing away; measure a 20 cm line drawn along that side. It reads 20 cm inside the ± (never ≈ 14 cm), or says it can't tell the reference's long side and asks for a straighter photo. Repeat with a near-square typed reference (30 × 25 cm).
+11. Choose from Photos with an old photo rotated in its EXIF (portrait photo from another phone): it appears upright and the points land where tapped.
+
+**Distance and height by tilt:**
+12. Set the phone height (measure it with a tape the first time; then try "My height"). Stand 5 m from a wall on level ground, aim at the bottom: the distance's ± must contain 5 m. Aim at the top of a door: its height (≈ 2.0–2.1 m) inside the ±. Calibrating the Level must not change the tilt ± (gate V2).
+12a. **Camera released (gate V3):** open Tilt and press Back within half a second, several times, on the slowest phone. The green camera dot goes off each time, and the camera opens normally in another app and on the next Tilt visit. The preview is upright on every phone (gate v10), and the screen stays portrait while it shows.
+13. Aim at something 30 m away (very shallow): it is refused with "too close to the horizon" (or "too uncertain"), never shown with a small ±.
+
+**Manual entry and Save to Photos:**
+14. Type a size 50 × 40 × 30 cm, label "Parcel", Save: the Gallery item shows the three values as "Typed by you (not measured)" and no badge. With the Free cap reached, Save opens the paywall.
+15. **Save to Photos** from a History row and from a Gallery item (cutout with transparent background, and the typed item): Photos → album SpaceView has a picture with the photo (if any), every size with its ± (typed ones marked), the accuracy line and the date. On Android 9 or older the first save asks for storage access; deny → "allow storage access" message, nothing saved; allow → saved. On Android 10+ no permission is asked.
+16. Photo measure → Save to Photos: the photo has the reference outline and each length drawn in with its value ±, then the card text with the plane-only note.
+17. **Delete my data** also resets the Level calibration and the phone height.
+
 ## Values to tune from results
 Aim error 2 px, motion gates, RANSAC limits, Good/Fair/Rough thresholds, device-tier ± floors (1 cm / 5 mm), calibration acceptance.

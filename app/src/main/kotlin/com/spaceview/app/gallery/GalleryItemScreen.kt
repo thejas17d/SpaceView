@@ -61,6 +61,10 @@ import com.spaceview.app.R
 import com.spaceview.app.common.AccuracyBadge
 import com.spaceview.app.common.InstrumentCard
 import com.spaceview.app.common.hintRes
+import com.spaceview.app.common.PhotoCardSpec
+import com.spaceview.app.common.labelRes
+import com.spaceview.app.common.photoCardFooter
+import com.spaceview.app.common.rememberSaveCardToPhotos
 import com.spaceview.app.ui.theme.SpaceViewTheme
 import com.spaceview.data.gallery.GalleryItem
 import com.spaceview.engine.ModelKind
@@ -82,6 +86,8 @@ fun GalleryItemScreen(
     onPlace: (Long) -> Unit,
     onBack: () -> Unit,
     onDeleted: () -> Unit = onBack,
+    /** PLAN v4: false on a phone without ARCore (Place in my room is an AR screen); the button is replaced by a note. */
+    placeAvailable: Boolean = true,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val problem by viewModel.problem.collectAsStateWithLifecycle()
@@ -100,6 +106,7 @@ fun GalleryItemScreen(
     }
 
     var dialog by rememberSaveable { mutableStateOf(ItemDialog.NONE) }
+    val scope = rememberCoroutineScope()
     // A delete that finishes after the user already pressed Back must not pop a second screen.
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val deleted = { if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) onDeleted() }
@@ -130,7 +137,8 @@ fun GalleryItemScreen(
                 else -> ItemContent(
                     state = state,
                     item = item,
-                    onPlace = { onPlace(item.id) },
+                    onPlace = if (placeAvailable) ({ onPlace(item.id) }) else null,
+                    onMessage = { msg -> scope.launch { snackbar.showSnackbar(msg) } },
                     onEdit = { dialog = ItemDialog.EDIT },
                     onRename = { dialog = ItemDialog.RENAME },
                     onDelete = { dialog = ItemDialog.DELETE },
@@ -175,7 +183,8 @@ private enum class ItemDialog { NONE, RENAME, DELETE, EDIT }
 private fun ItemContent(
     state: GalleryItemUiState,
     item: GalleryItem,
-    onPlace: () -> Unit,
+    onPlace: (() -> Unit)?,
+    onMessage: (String) -> Unit,
     onEdit: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
@@ -200,12 +209,23 @@ private fun ItemContent(
             aspect = GalleryFormatter.pictureAspect(item),
         )
         SpecBlock(state, item)
-        Button(
-            onClick = onPlace,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+        if (onPlace != null) {
+            Button(
+                onClick = onPlace,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+                shape = MaterialTheme.shapes.medium,
+                colors = ButtonDefaults.buttonColors(containerColor = SpaceViewTheme.colors.signal, contentColor = SpaceViewTheme.colors.onSignal),
+            ) { Text(stringResource(R.string.gallery_place), style = MaterialTheme.typography.titleMedium) }
+        } else {
+            Text(stringResource(R.string.lite_place_needs_ar), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        val saveCard = rememberSaveCardToPhotos(onMessage)
+        val spec = galleryCardSpec(state, item, title)
+        OutlinedButton(
+            onClick = { saveCard(item.photoFile, item.modelKind == ModelKind.CUTOUT, spec, "Gallery") },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
             shape = MaterialTheme.shapes.medium,
-            colors = ButtonDefaults.buttonColors(containerColor = SpaceViewTheme.colors.signal, contentColor = SpaceViewTheme.colors.onSignal),
-        ) { Text(stringResource(R.string.gallery_place), style = MaterialTheme.typography.titleMedium) }
+        ) { Text(stringResource(R.string.photos_save)) }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedButton(
                 onClick = {
@@ -243,6 +263,31 @@ private fun ItemContent(
         )
         Spacer(Modifier.heightIn(min = 8.dp))
     }
+}
+
+/** The Save to Photos card: every dimension with its ± (typed and estimated ones say so), the badge, the date. */
+@Composable
+private fun galleryCardSpec(state: GalleryItemUiState, item: GalleryItem, title: String): PhotoCardSpec {
+    val lines = state.rows.map { row ->
+        val label = stringResource(
+            when (row.which) {
+                DimensionRow.Which.WIDTH -> R.string.gallery_width
+                DimensionRow.Which.HEIGHT -> R.string.gallery_height
+                DimensionRow.Which.DEPTH -> R.string.gallery_depth
+                DimensionRow.Which.DIAGONAL -> diagonalLabelRes(item.kind)
+            },
+        )
+        val mark = if (row.isEstimate) " (" + stringResource(if (row.isTyped) R.string.gallery_typed else R.string.gallery_estimated) + ")" else ""
+        "$label: ${row.formatted.primary.text}$mark"
+    }
+    val notes = buildList {
+        if (item.allEstimated) {
+            add(stringResource(if (item.hasTyped) R.string.gallery_edited_by_you else R.string.gallery_all_estimated))
+        } else {
+            add(stringResource(R.string.photos_card_accuracy, stringResource(item.quality.labelRes())))
+        }
+    }
+    return PhotoCardSpec(title, lines, notes, photoCardFooter(item.createdAt))
 }
 
 @Composable

@@ -579,6 +579,31 @@ Original brief: user's pasted spec (8→9 agents, orchestrator = Claude Opus 5.5
   - All unit tests pass (engine/ar/data/app).
   - Debug APK: `builds/SpaceView-2026-12-10-debug.apk` (uncommitted tree; it includes the 12-01 tap/place round + the RC2 audit edits; the 12-09 laptop/floor-plane bug is NOT fixed).
   - No phone was on adb.
+- **2026-12-11:** commit afc2eaa pushed; **CI 48581255835 GREEN**.
+  - **Build 3:** `builds/SpaceView-0.9.2-vc3.aab` (versionCode 3, 0.9.2), signed with the upload key; built with ALLOW_TEST_RELEASE (test ads, no licence key), plus the support email and privacy URL.
+  - The user uploads it to Closed testing as an update. **Next versionCode: 4.**
+- **2026-12-17 PLAN v4 (`docs/PLAN-v4-compat.md`).** The user's friends' Redmi phones can't install the app. Cause: the manifest requires `camera.ar` and ARCore, so Play filters out non-ARCore phones.
+  - **Decision:** AR becomes **Optional**, with **Lite mode** on non-ARCore phones: Level, photo measure with a reference (card/A4/known length), tilt distance/height, manual entry. This supersedes the 11-02 "AR Required" decision.
+  - **Also:** Save to Photos (MediaStore, plus an AR photo capture with the overlay), fixes for the 12-09 bugs, edge/corner snapping for "+".
+  - **Fresh builders running:** A (`:ar`/engine/measure: bugs, snapping, photo capture) and B (manifest/nav/home, `app/lite`, `GalleryExport`, Save to Photos, CI allowlist).
+  - **Next:** build → review + gate → commit → CI → AAB **versionCode 4**.
+- **v4 Builder A DONE (uncommitted).** Tests: engine 311 / ar 207 / app measure+scan+RcShell 111 green; full app suite, release and lint not run.
+  - **Laptop/floor root cause fixed:** `LocalSurfaceModel.occluderInFront` + `SurfaceChooser` refuse occluded plane hits; `OcclusionTest`.
+  - **Also found:** `ViewProjection.rayThrough` started rays 5 cm in front (on the near clip); now they start at the eye.
+  - **Other fixes:** cm/ft-in hysteresis; live value hidden with no surface; the "move closer" text matches 1.5 m; plane dots shown only until the first surface.
+  - **New:** EdgeSnapper/ManualSnap edge and corner snapping (honest σ); the AR photo shutter (`app/measure/ArPhoto.kt`, PixelCopy + burned-in overlay → B's GalleryExport).
+  - Optional TODO: a Settings switch for `MeasureSession.snapEnabled`.
+- **v4 Builder B DONE:**
+  - **AR Optional:** manifest set, plus `ArSupportMonitor`.
+  - **Lite tools** (`app/lite`, `engine/lite`): Level, Photo measure, Tilt, Manual entry.
+  - **Save to Photos:** `GalleryExport`, `PhotoCard`, `SaveCardToPhotos`, and WRITE_EXTERNAL_STORAGE maxSdk 28.
+  - **Docs:** TESTING §29.
+- **PLAN v4 GATE** (`docs/reviews/PLAN-v4-gate.md`): FAIL → fixed. No AR crash path.
+  - **B fixed:** V1 PhotoMeasure orientation from the metric aspect; V2 tilt ± uncalibrated; V3 the CameraPreview open/close state machine; v5 Lite tools on every phone; v10 orientation.
+  - **A fixed:** v6 occlusion crossesRay; v7; v8 the shown-units latch on save/photo/History; v11 the photo mapping.
+  - **Orchestrator:** V4 privacy policy (Save to Photos, Lite photo, Android ≤ 9 storage; effective 18 Dec); the ArPhoto lint error.
+- **Verification:** engine 315 / ar 208 / data 76 (1 skip) / app 429 (1 skip), 0 failures; Kover OK; lint 0 errors in all 4 tasks. The release badging shows camera.ar not-required; 20.45 MB.
+- **Open:** v12–v14 (MINOR). R6: device catalogue + non-ARCore smoke test (user).
 - If resuming after a crash: run `git status` to see uncommitted M2/M5 work; build with lock; re-launch only the missing pieces.
 
 ## Log

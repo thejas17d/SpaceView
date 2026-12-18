@@ -94,7 +94,7 @@ import java.util.Date
  */
 @Composable
 fun SettingsRoute(
-    onRecalibrate: () -> Unit,
+    onRecalibrate: (() -> Unit)?,
     modifier: Modifier = Modifier,
     onBack: (() -> Unit)? = null,
     onOpenPaywall: ((ProFeature) -> Unit)? = null,
@@ -185,7 +185,7 @@ data class ProSettingsUi(
  * options, "Remove ads" (coming soon), about and open-source licences. App settings persist in
  * [SettingsRepository]; depth and calibration in [MeasureSettingsRepository].
  *
- * @param onRecalibrate open the calibration flow.
+ * @param onRecalibrate open the calibration flow; null on a phone without AR (PLAN v4 Lite: no AR calibration there).
  * @param onOpenPrivacyOptions show the UMP privacy-options form (see [AdsManager.showPrivacyOptions]).
  * @param privacyOptionsRequired from [AdsManager.privacyOptionsRequired]; when false the row is
  *   shown disabled with "No ad privacy choices are needed in your region".
@@ -197,7 +197,7 @@ data class ProSettingsUi(
  */
 @Composable
 fun SettingsScreen(
-    onRecalibrate: () -> Unit,
+    onRecalibrate: (() -> Unit)?,
     onOpenPrivacyOptions: () -> Unit,
     modifier: Modifier = Modifier,
     privacyOptionsRequired: Boolean = true,
@@ -266,7 +266,7 @@ private fun SettingsContent(
     calibratedAtMillis: Long?,
     calibrationStale: Boolean,
     onClearCalibration: () -> Unit,
-    onRecalibrate: () -> Unit,
+    onRecalibrate: (() -> Unit)?,
     onOpenPrivacyOptions: () -> Unit,
     privacyOptionsRequired: Boolean,
     onBack: (() -> Unit)?,
@@ -321,13 +321,15 @@ private fun SettingsContent(
                         date,
                     )
                 }
-                ActionRow(
-                    title = R.string.settings_recalibrate,
-                    detail = null,
-                    detailText = calibrationStatus,
-                    detailColor = if (calibrationStale) MaterialTheme.colorScheme.error else null,
-                    onClick = onRecalibrate,
-                )
+                if (onRecalibrate != null) {
+                    ActionRow(
+                        title = R.string.settings_recalibrate,
+                        detail = null,
+                        detailText = calibrationStatus,
+                        detailColor = if (calibrationStale) MaterialTheme.colorScheme.error else null,
+                        onClick = onRecalibrate,
+                    )
+                }
                 Divider()
                 ActionRow(
                     title = R.string.settings_clear_calibration,

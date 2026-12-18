@@ -1,0 +1,109 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- PLAN v4 (Builder B): AR Optional, the Lite tools and Save to Photos. Every key also exists in
+     values-hi/strings_lite.xml. Numbers with a ± always come formatted from the engine. -->
+<resources>
+    <!-- Home: AR support -->
+    <string name="lite_ar_checking">Checking this phone…</string>
+    <string name="lite_ar_checking_detail">Finding out whether it supports AR measuring</string>
+    <string name="lite_ar_unknown">Couldn\'t check AR support</string>
+    <string name="lite_ar_unknown_detail">Tap to try again (the first check may need the internet). These tools work meanwhile:</string>
+    <string name="lite_ar_unsupported_note">This phone doesn\'t support Google\'s AR (ARCore), so these tools use the camera and motion sensors instead. Each result still shows its ±.</string>
+    <string name="lite_place_needs_ar">Place in my room needs a phone with AR (ARCore).</string>
+
+    <!-- Common -->
+    <string name="lite_camera_reason">This tool needs the camera to see what you measure. Photos stay on your phone unless you save or share them.</string>
+    <string name="lite_no_sensor">This phone has no motion sensor this tool can use.</string>
+    <string name="lite_hold_still">Hold still…</string>
+    <string name="lite_start_again">Start again</string>
+    <string name="lite_undo">Undo</string>
+
+    <!-- Level -->
+    <string name="lite_level_title">Level</string>
+    <string name="lite_level_detail">Bubble level and slope angle</string>
+    <string name="lite_level_reading">%1$s ± %2$s</string>
+    <string name="lite_level_is_level">Level (as far as this phone can tell)</string>
+    <string name="lite_level_slope">Slope: %1$s mm per metre</string>
+    <string name="lite_level_mode_flat">Lay the phone on the surface, screen up.</string>
+    <string name="lite_level_mode_edge">Stand the phone on one edge against the surface.</string>
+    <string name="lite_level_uncalibrated">Not calibrated: about ± 1°. Calibrate once for about ± 0.2°.</string>
+    <string name="lite_level_calibrated">Calibrated for this phone.</string>
+    <string name="lite_level_calibrate">Calibrate</string>
+    <string name="lite_level_reset">Remove calibration</string>
+    <string name="lite_level_cal_step1">Step 1 of 2: lay the phone flat on a table, screen up, and keep it still.</string>
+    <string name="lite_level_cal_step2">Step 2 of 2: turn the phone half a turn (180°) on the same spot, then keep it still.</string>
+    <string name="lite_level_cal_failed">That didn\'t work (the phone moved or wasn\'t flat). Start again at step 1: lay the phone flat and keep it still.</string>
+    <string name="lite_level_cal_tap">Record this position</string>
+
+    <!-- Photo measure -->
+    <string name="lite_photo_title">Photo measure</string>
+    <string name="lite_photo_detail">Measure a flat object in a photo, next to a card or an A4 sheet</string>
+    <string name="lite_photo_intro">Put a bank card, an A4 sheet or another rectangle you know flat on the same surface as the thing you measure, then take a photo.</string>
+    <string name="lite_photo_reference">Reference</string>
+    <string name="lite_ref_card">Bank card</string>
+    <string name="lite_ref_a4">A4 sheet</string>
+    <string name="lite_ref_custom">Other rectangle</string>
+    <string name="lite_ref_custom_hint">Type the width and height of your rectangle, measured with a ruler (assumed accurate to ± 1 mm).</string>
+    <string name="lite_photo_tips">Tips: keep the reference close to what you measure, fill the photo with both, and avoid a steep angle.</string>
+    <string name="lite_photo_take">Take a photo</string>
+    <string name="lite_photo_choose">Choose from Photos</string>
+    <string name="lite_photo_load_failed">That photo couldn\'t be opened. Try another.</string>
+    <string name="lite_photo_tap_corners">Tap corner %1$s of 4 of the reference, going round it.</string>
+    <string name="lite_photo_tap_object">Length %1$s: tap its two ends. Drag a point to fine-tune it with the magnifier.</string>
+    <string name="lite_photo_drag_hint">Drag any point to fine-tune it. A point set with the magnifier gives a smaller ±.</string>
+    <string name="lite_photo_length">Length %1$s: %2$s</string>
+    <string name="lite_photo_plane_only">Only for flat things lying in the same plane as the reference. Anything standing out of that plane will be wrong.</string>
+    <string name="lite_photo_refuse_uncertain">Too uncertain to show. Put the reference closer to the object, or take the photo more straight-on.</string>
+    <string name="lite_photo_refuse_ambiguous">Can\'t tell which side of the reference is the long one from this angle. Take the photo more straight-on.</string>
+    <string name="lite_photo_refuse_short">Too short to measure from this photo.</string>
+    <string name="lite_photo_refuse_reference">The reference corners don\'t form a usable rectangle, or a point lies beyond its horizon. Check the 4 corners.</string>
+    <string name="lite_photo_card_reference">Reference: %1$s, in the same plane</string>
+    <string name="lite_new_photo">New photo</string>
+
+    <!-- Distance and height by tilt -->
+    <string name="lite_tilt_title">Distance and height by tilt</string>
+    <string name="lite_tilt_detail">Aim at the bottom of something for its distance, then at the top for its height</string>
+    <string name="lite_tilt_height_intro">This tool needs the height of your phone when you hold it up to aim. Type your phone\'s height from the ground, or your own height and we estimate it.</string>
+    <string name="lite_tilt_my_height">My height</string>
+    <string name="lite_tilt_phone_height">Phone height</string>
+    <string name="lite_tilt_my_height_hint">Estimated from your height: a slightly larger ±. Measuring your phone\'s height with a tape is more accurate.</string>
+    <string name="lite_tilt_phone_height_hint">Hold the phone as if aiming and measure from the floor to the phone\'s camera.</string>
+    <string name="lite_tilt_live">Aim: %1$s below the horizon</string>
+    <string name="lite_tilt_aim_base">Stand still, hold the phone at your usual height and put the crosshair on the bottom of the object, where it meets the ground.</string>
+    <string name="lite_tilt_mark_base">Mark the bottom</string>
+    <string name="lite_tilt_aim_top">For its height, now put the crosshair on the top and mark it. Don\'t move your feet.</string>
+    <string name="lite_tilt_mark_top">Mark the top</string>
+    <string name="lite_tilt_distance">Distance: %1$s</string>
+    <string name="lite_tilt_height">Height: %1$s</string>
+    <string name="lite_tilt_refuse_shallow">The bottom is too close to the horizon: tiny tilt errors would give a large distance error. Move closer.</string>
+    <string name="lite_tilt_refuse_horizon">Aim lower: the bottom of the object must be below the horizon.</string>
+    <string name="lite_tilt_refuse_top">The top must be higher than the bottom. Mark the top again.</string>
+    <string name="lite_tilt_refuse_uncertain">Too uncertain to show. Move closer and hold the phone steadier.</string>
+    <string name="lite_tilt_height_measured">Phone height: %1$s (measured)</string>
+    <string name="lite_tilt_height_estimated">Phone height: %1$s (estimated from your height)</string>
+    <string name="lite_tilt_assumptions">Assumes level ground between you and the object, and that you hold the phone at the height you set.</string>
+    <string name="lite_tilt_change_height">Change phone height</string>
+
+    <!-- Manual entry -->
+    <string name="lite_manual_title">Type a size</string>
+    <string name="lite_manual_detail">Save a size you measured with a tape to the Gallery</string>
+    <string name="lite_manual_intro">Type the width, height and depth. They are saved as typed by you, not measured, so they have no ±.</string>
+    <string name="lite_manual_note">Typed sizes are shown as \"Typed by you\" everywhere, including in pictures you save.</string>
+    <string name="lite_manual_save">Save to Gallery</string>
+
+    <!-- Save to Photos -->
+    <string name="photos_save">Save to Photos</string>
+    <string name="photos_saved">Saved to Photos (SpaceView album)</string>
+    <string name="photos_failed">Couldn\'t save to Photos. Check the free space and try again.</string>
+    <string name="photos_permission">To save to Photos, allow storage access when asked.</string>
+    <string name="photos_card_accuracy">Accuracy: %1$s. ± is the range the true size is very likely in.</string>
+    <string name="photos_card_footer">%1$s · Measured with SpaceView</string>
+
+    <!-- Help -->
+    <string name="help_lite_title">No AR on this phone? (Lite tools)</string>
+    <string name="help_lite_body">Phones without Google\'s AR (ARCore) get the Lite tools: Level, Photo measure, Distance and height by tilt, and Type a size. They use the camera and the motion sensors, and every result shows its ±.</string>
+    <string name="help_lite_photo">Photo measure: lay a bank card or an A4 sheet flat next to the object, take the photo, tap the reference\'s 4 corners, then the ends of what you measure. It only works for flat things in the same plane as the reference. The further from the reference, the larger the ±; when it gets too large the app says so instead of guessing.</string>
+    <string name="help_lite_tilt">Distance and height by tilt: set your phone\'s height once. Aim at the bottom of the object for its distance, then at the top for its height. It assumes level ground and works best from a few metres away; very shallow aims are refused.</string>
+    <string name="help_lite_level">Level: lay the phone on the surface or stand it on an edge. Calibrate it once (two positions, half a turn apart) for a smaller ±.</string>
+    <string name="help_photos_title">Save to Photos</string>
+    <string name="help_photos_body">Save to Photos (in History and in each Gallery item) puts a picture with the sizes and their ± into your phone\'s Photos, in the SpaceView album. Typed sizes are marked as typed. Android 9 and older ask for storage access the first time.</string>
+</resources>

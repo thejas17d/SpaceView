@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- PLAN v4 (Builder A): AR photo capture and edge / corner snapping on the Measure screen. -->
+<resources>
+    <string name="measure_photo">माप के साथ फ़ोटो लें</string>
+    <string name="measure_photo_saved">फ़ोटो Photos में सेव हुई (SpaceView एल्बम)।</string>
+    <string name="measure_photo_failed">फ़ोटो सेव नहीं हो सकी। फिर कोशिश करें।</string>
+    <string name="measure_photo_permission">फ़ोटो सेव करने के लिए स्टोरेज की अनुमति दें।</string>
+    <string name="measure_photo_footer">SpaceView · %1$s · ± संभावित त्रुटि है</string>
+    <string name="measure_snapped_edge">किनारे पर स्नैप हुआ</string>
+    <string name="measure_snapped_corner">कोने पर स्नैप हुआ</string>
+</resources>
