@@ -604,6 +604,8 @@ Original brief: user's pasted spec (8→9 agents, orchestrator = Claude Opus 5.5
   - **Orchestrator:** V4 privacy policy (Save to Photos, Lite photo, Android ≤ 9 storage; effective 18 Dec); the ArPhoto lint error.
 - **Verification:** engine 315 / ar 208 / data 76 (1 skip) / app 429 (1 skip), 0 failures; Kover OK; lint 0 errors in all 4 tasks. The release badging shows camera.ar not-required; 20.45 MB.
 - **Open:** v12–v14 (MINOR). R6: device catalogue + non-ARCore smoke test (user).
+- **Commit f703169** (PLAN v4) pushed; CI running.
+- **Build 4:** `builds/SpaceView-0.9.3-vc4.aab` (versionCode 4, 0.9.3), signed with the upload key; test ads, no licence key. **Next versionCode: 5.**
 - If resuming after a crash: run `git status` to see uncommitted M2/M5 work; build with lock; re-launch only the missing pieces.
 
 ## Log
